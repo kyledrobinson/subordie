@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SUBORDIE // Blueprint</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root{
+  --ink:#06070f;--ink-2:#0a0d1c;--panel:rgba(16,20,38,0.72);--line:rgba(120,160,255,0.16);
+  --cyan:#39e6ff;--cyan-soft:#7fe9ff;--magenta:#ff46c8;--mint:#46ffb0;--amber:#ffcf5c;
+  --text:#dbe4ff;--text-dim:#8b97c4;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;color:var(--text);font-family:'Space Grotesk',system-ui,sans-serif;line-height:1.6;
+  background:
+    radial-gradient(1200px 700px at 85% -10%,rgba(255,70,200,0.08),transparent 60%),
+    radial-gradient(1000px 600px at -10% 15%,rgba(57,230,255,0.10),transparent 55%),
+    var(--ink);
+  min-height:100vh;
+}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;z-index:9999;
+  background:repeating-linear-gradient(transparent,transparent 3px,rgba(120,160,255,0.018) 3px,rgba(120,160,255,0.018) 4px);mix-blend-mode:overlay}
+.mono{font-family:'JetBrains Mono',monospace}
+.wrap{max-width:1100px;margin:0 auto;padding:48px 28px 80px}
+
+header{text-align:center;margin-bottom:14px}
+.logo{font-family:'Orbitron',sans-serif;font-weight:900;font-size:3rem;letter-spacing:10px;
+  background:linear-gradient(90deg,var(--cyan),var(--magenta));-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 0 16px rgba(57,230,255,0.25))}
+.tag{color:var(--text-dim);letter-spacing:3px;text-transform:uppercase;font-size:.8rem}
+.mantra{text-align:center;color:var(--cyan-soft);font-style:italic;margin:18px auto 40px;max-width:640px}
+
+.pillrow{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-bottom:44px}
+.pill{font-family:'JetBrains Mono',monospace;font-size:.74rem;padding:7px 14px;border-radius:999px;
+  border:1px solid var(--line);background:rgba(57,230,255,0.06);color:var(--cyan-soft)}
+
+h2{font-family:'Orbitron',sans-serif;font-size:1.15rem;letter-spacing:2px;color:var(--cyan);
+  margin:0 0 16px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+section{margin-bottom:40px}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;backdrop-filter:blur(10px)}
+.card h3{margin:0 0 6px;font-size:1rem;color:#fff}
+.card p{margin:0;color:var(--text-dim);font-size:.88rem}
+.card .ico{font-size:1.3rem;margin-bottom:6px}
+
+/* flow diagram */
+.flow{display:flex;align-items:stretch;gap:0;flex-wrap:wrap}
+.stage{flex:1;min-width:150px;background:var(--ink-2);border:1px solid var(--line);border-radius:12px;padding:14px;margin:6px;position:relative}
+.stage .n{font-family:'JetBrains Mono',monospace;color:var(--magenta);font-size:.7rem}
+.stage h4{margin:6px 0 4px;font-size:.92rem;color:var(--cyan-soft)}
+.stage p{margin:0;font-size:.78rem;color:var(--text-dim)}
+
+table{width:100%;border-collapse:collapse;font-size:.86rem}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{color:var(--text-dim);font-family:'JetBrains Mono',monospace;font-size:.72rem;letter-spacing:1px;text-transform:uppercase}
+td .mono{color:var(--cyan-soft)}
+.badge{font-family:'JetBrains Mono',monospace;font-size:.66rem;padding:2px 8px;border-radius:6px;border:1px solid}
+.ok{color:var(--mint);border-color:rgba(70,255,176,.4)}
+.next{color:var(--amber);border-color:rgba(255,207,92,.4)}
+
+.endpoints{font-family:'JetBrains Mono',monospace;font-size:.82rem}
+.endpoints .row{display:flex;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.method{color:var(--magenta);min-width:46px}
+.path{color:var(--cyan-soft);min-width:280px}
+.desc{color:var(--text-dim)}
+
+.quota{display:flex;gap:16px;flex-wrap:wrap}
+.q{flex:1;min-width:160px;background:var(--ink-2);border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center}
+.q .big{font-family:'Orbitron',sans-serif;font-size:1.6rem;color:var(--cyan)}
+.q .lbl{color:var(--text-dim);font-size:.76rem}
+
+footer{text-align:center;color:var(--text-dim);font-size:.8rem;margin-top:50px}
+a{color:var(--cyan)}
+@media(max-width:640px){.path{min-width:0}.endpoints .row{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo">SUBORDIE</div>
+    <div class="tag">Neural Matrix · Project Blueprint</div>
+  </header>
+  <p class="mantra">"Finding your passions and what inspires you is its own form of health and safety."<br>The only prescription is more subscription.</p>
+
+  <div class="pillrow">
+    <span class="pill">Python · Flask</span>
+    <span class="pill">PostgreSQL 16 · pgvector HNSW</span>
+    <span class="pill">all-MiniLM-L6-v2 · 384d</span>
+    <span class="pill">Vis-Network</span>
+    <span class="pill">YouTube Data API v3</span>
+    <span class="pill">APScheduler</span>
+  </div>
+
+  <section>
+    <h2>The Mission</h2>
+    <p>SuborDie is a high-signal discovery engine for people who genuinely love YouTube — a way to
+    find the next creator worth your attention, inspired by the taste you already trust. It is not
+    cable television. It is a network of talented people sharing perspectives, mapped semantically so
+    one great channel leads you to the next.</p>
+  </section>
+
+  <section>
+    <h2>How It Thinks</h2>
+    <div class="flow">
+      <div class="stage"><div class="n">01</div><h4>Seed</h4><p>~3,771 channels embedded from name + type + notes into 384-dim vectors.</p></div>
+      <div class="stage"><div class="n">02</div><h4>Search</h4><p>pgvector cosine `&lt;=&gt;` finds nearest creators; HNSW keeps it fast.</p></div>
+      <div class="stage"><div class="n">03</div><h4>Score</h4><p>Hybrid: cosine + passion / vibe overlap + content-type match.</p></div>
+      <div class="stage"><div class="n">04</div><h4>Explore</h4><p>Double-click any node to branch the web outward from it.</p></div>
+      <div class="stage"><div class="n">05</div><h4>Grow</h4><p>@FunDumb sync + bulk import absorb new channels with real embeddings.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>The Sacred Core</h2>
+    <div class="grid">
+      <div class="card"><div class="ico">🧠</div><h3>creator_intelligence</h3><p>Single source of truth. Identity, tags, 384-dim embedding, source. Everything references it.</p></div>
+      <div class="card"><div class="ico">🎴</div><h3>user_playlists + memberships</h3><p>Your @FunDumb decks as living, queryable data. Bound any search to a deck you trust.</p></div>
+      <div class="card"><div class="ico">📥</div><h3>daily_watch_queue</h3><p>Personal intent — Watch Later + bulk imports. High-weight signal of what you actually want.</p></div>
+      <div class="card"><div class="ico">🛰️</div><h3>external_interest_signals</h3><p>Future: X bookmarks, GitHub stars, browser data — resolved back to channels.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Capability Status</h2>
+    <table>
+      <tr><th>Capability</th><th>Detail</th><th>State</th></tr>
+      <tr><td>Semantic web search</td><td class="mono">pgvector cosine + hybrid score</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>Branch exploration</td><td class="mono">double-click to re-seed from a node</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>Deck bounding</td><td class="mono">restrict to a @FunDumb playlist</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>Reveal Avatars</td><td class="mono">resolve IDs + thumbs, persisted</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>Channel telemetry</td><td class="mono">stream, subs/views/likes, videos</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>Bulk queue import</td><td class="mono">paste + auto-embed unknowns</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>@FunDumb auto-sync</td><td class="mono">weekly, persisted token</td><td><span class="badge ok">LIVE</span></td></tr>
+      <tr><td>Enrich thin notes</td><td class="mono">pull live YT descriptions → re-embed</td><td><span class="badge next">NEXT</span></td></tr>
+      <tr><td>External signals</td><td class="mono">X / GitHub / browser ingestion</td><td><span class="badge next">NEXT</span></td></tr>
+      <tr><td>Public discovery UI</td><td class="mono">subordie.com front door</td><td><span class="badge next">NEXT</span></td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>API Surface</h2>
+    <div class="endpoints">
+      <div class="row"><span class="method">GET</span><span class="path">/api/recommendation-web</span><span class="desc">vector search → graph</span></div>
+      <div class="row"><span class="method">POST</span><span class="path">/api/resolve-web</span><span class="desc">resolve IDs + avatars (quota-aware)</span></div>
+      <div class="row"><span class="method">GET</span><span class="path">/api/latest-video</span><span class="desc">stream + stats + comments</span></div>
+      <div class="row"><span class="method">GET</span><span class="path">/api/channel-videos</span><span class="desc">latest / most-viewed</span></div>
+      <div class="row"><span class="method">GET</span><span class="path">/api/my-playlists</span><span class="desc">your @FunDumb decks</span></div>
+      <div class="row"><span class="method">POST</span><span class="path">/api/sync-watch-later</span><span class="desc">import Watch Later → queue</span></div>
+      <div class="row"><span class="method">POST</span><span class="path">/api/admin/import-queue</span><span class="desc">bulk queue import + embed</span></div>
+      <div class="row"><span class="method">POST</span><span class="path">/api/admin/sync-fundumb-playlists</span><span class="desc">full playlist sync</span></div>
+      <div class="row"><span class="method">POST</span><span class="path">/api/admin/reembed</span><span class="desc">rebuild all vectors</span></div>
+      <div class="row"><span class="method">GET</span><span class="path">/api/health · /api/stats · /api/admin/scheduler-status</span><span class="desc">diagnostics</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Quota Reality · YouTube Data API</h2>
+    <div class="quota">
+      <div class="q"><div class="big">10,000</div><div class="lbl">free units / day</div></div>
+      <div class="q"><div class="big">100</div><div class="lbl">units per search (ID resolve)</div></div>
+      <div class="q"><div class="big">1</div><div class="lbl">unit per data fetch</div></div>
+      <div class="q"><div class="big">∞</div><div class="lbl">reuse — IDs persist forever</div></div>
+    </div>
+    <p style="color:var(--text-dim);margin-top:14px;font-size:.86rem">Each channel costs quota once to resolve, then is free forever. Heavy the first few days of exploring; flattens to near-zero as the brain fills in. Reveal Avatars is capped at 12 channels per click.</p>
+  </section>
+
+  <footer>
+    SUBORDIE · subordie.com — This data is the centre of all I care about.<br>
+    <a href="/">← Back to the Neural Matrix</a>
+  </footer>
+
+</div>
+</body>
+</html>

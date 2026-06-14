@@ -1,0 +1,12 @@
+.env
+config/client_secret.json
+config/token.json
+config/client_secret_bu.json
+config/*.db
+config/*.sqlite
+__pycache__/
+*.pyc
+venv/
+.venv/
+.cloudflared/
+*.log

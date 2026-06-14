@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SUBORDIE // Neural Matrix</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.9/dist/vis-network.min.js"></script>
+<style>
+:root{
+  /* refined neon — deep ink base, restrained accents */
+  --ink:#06070f;
+  --ink-2:#0a0d1c;
+  --panel:rgba(16,20,38,0.72);
+  --panel-solid:#0c1024;
+  --line:rgba(120,160,255,0.16);
+  --cyan:#39e6ff;
+  --cyan-soft:#7fe9ff;
+  --magenta:#ff46c8;
+  --mint:#46ffb0;
+  --amber:#ffcf5c;
+  --text:#dbe4ff;
+  --text-dim:#8b97c4;
+  --glow-cyan:0 0 24px rgba(57,230,255,0.25);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:
+    radial-gradient(1200px 700px at 80% -10%, rgba(255,70,200,0.08), transparent 60%),
+    radial-gradient(1000px 600px at -10% 20%, rgba(57,230,255,0.10), transparent 55%),
+    var(--ink);
+  color:var(--text);
+  font-family:'Space Grotesk',system-ui,sans-serif;
+  min-height:100vh;
+  overflow-x:hidden;
+}
+/* faint scanlines — subtle now, not an assault */
+body::after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:9999;
+  background:repeating-linear-gradient(transparent,transparent 3px,rgba(120,160,255,0.018) 3px,rgba(120,160,255,0.018) 4px);
+  mix-blend-mode:overlay;
+}
+.mono{font-family:'JetBrains Mono',monospace}
+
+/* HEADER */
+header{
+  display:flex;justify-content:space-between;align-items:center;
+  padding:16px 28px;
+  background:linear-gradient(180deg,rgba(12,16,36,0.9),rgba(12,16,36,0.5));
+  border-bottom:1px solid var(--line);
+  backdrop-filter:blur(10px);
+  position:sticky;top:0;z-index:50;
+}
+.brand{display:flex;align-items:baseline;gap:14px}
+.logo{
+  font-family:'Orbitron',sans-serif;font-weight:900;font-size:1.9rem;letter-spacing:8px;
+  background:linear-gradient(90deg,var(--cyan),var(--magenta));
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 0 12px rgba(57,230,255,0.25));
+}
+.tagline{font-size:.74rem;color:var(--text-dim);letter-spacing:2px;text-transform:uppercase}
+.status-bar{font-size:.78rem;color:var(--mint);letter-spacing:1px;display:flex;align-items:center;gap:8px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--mint);box-shadow:0 0 10px var(--mint);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+.container{max-width:1640px;margin:24px auto;padding:0 28px}
+
+/* CONTROLS */
+.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.field{position:relative;flex:1;min-width:280px;max-width:460px}
+.field input{
+  width:100%;background:var(--panel-solid);border:1px solid var(--line);
+  color:var(--text);font-family:'JetBrains Mono',monospace;font-size:.95rem;
+  padding:12px 16px;border-radius:10px;outline:none;transition:.18s;
+}
+.field input:focus{border-color:var(--cyan);box-shadow:var(--glow-cyan)}
+.field input::placeholder{color:var(--text-dim)}
+.btn{
+  border:1px solid var(--line);background:rgba(57,230,255,0.06);color:var(--cyan-soft);
+  font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:.82rem;letter-spacing:1px;
+  text-transform:uppercase;padding:11px 18px;border-radius:10px;cursor:pointer;transition:.15s;
+}
+.btn:hover{background:rgba(57,230,255,0.16);border-color:var(--cyan);box-shadow:var(--glow-cyan)}
+.btn.primary{background:linear-gradient(90deg,rgba(57,230,255,0.18),rgba(255,70,200,0.18));border-color:var(--cyan);color:#fff}
+.btn.mint{color:var(--mint);border-color:rgba(70,255,176,0.3)}
+.btn.mint:hover{background:rgba(70,255,176,0.14);box-shadow:0 0 20px rgba(70,255,176,0.2)}
+.btn.amber{color:var(--amber);border-color:rgba(255,207,92,0.3)}
+.btn.amber:hover{background:rgba(255,207,92,0.12)}
+.btn.magenta{color:var(--magenta);border-color:rgba(255,70,200,0.3)}
+.btn.magenta:hover{background:rgba(255,70,200,0.14)}
+.btn.active{background:var(--cyan);color:var(--ink);border-color:var(--cyan)}
+
+/* DECK BAR */
+.deck-bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
+.deck-btn{
+  background:var(--panel-solid);border:1px solid rgba(255,70,200,0.3);color:var(--magenta);
+  font-family:'JetBrains Mono',monospace;font-size:.78rem;padding:7px 14px;border-radius:999px;cursor:pointer;transition:.15s;
+}
+.deck-btn:hover{box-shadow:0 0 14px rgba(255,70,200,0.25)}
+.deck-btn.active{background:var(--magenta);color:var(--ink);border-color:var(--magenta)}
+.deck-btn small{opacity:.7}
+
+/* WORKSPACE */
+.workspace{display:grid;grid-template-columns:1fr 400px;gap:22px}
+@media(max-width:1100px){.workspace{grid-template-columns:1fr}}
+
+.glass{
+  background:var(--panel);border:1px solid var(--line);border-radius:16px;
+  backdrop-filter:blur(12px);box-shadow:0 8px 40px rgba(0,0,0,0.4);
+}
+#network-canvas{
+  height:660px;border-radius:16px;
+  background:radial-gradient(800px 500px at 50% 40%,rgba(57,230,255,0.05),transparent 70%),var(--ink-2);
+  border:1px solid var(--line);
+  box-shadow:inset 0 0 80px rgba(0,0,0,0.6),0 8px 40px rgba(0,0,0,0.4);
+}
+
+/* SIDEBAR */
+.sidebar{padding:18px;display:flex;flex-direction:column;gap:14px}
+.sidebar-head{display:flex;align-items:center;gap:12px}
+#sidebar-thumb{width:56px;height:56px;border-radius:10px;border:1px solid var(--cyan);object-fit:cover;background:#000;display:none}
+#sidebar-title{font-family:'Orbitron',sans-serif;font-size:1.15rem;margin:0;flex:1;color:var(--cyan-soft);letter-spacing:1px}
+.section-label{font-family:'JetBrains Mono',monospace;font-size:.72rem;letter-spacing:2px;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px}
+
+.video-frame{background:#000;border:1px solid var(--line);border-radius:12px;aspect-ratio:16/9;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.video-frame iframe{width:100%;height:100%;border:0}
+.placeholder{color:var(--text-dim);font-size:.85rem;text-align:center;padding:24px}
+
+#video-mode-switch{display:none;gap:8px}
+#video-mode-switch .btn{padding:6px 12px;font-size:.72rem}
+
+.panel{background:var(--ink-2);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:.86rem;line-height:1.5}
+.stat-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+.stat{background:rgba(57,230,255,0.05);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.stat .k{font-size:.66rem;color:var(--text-dim);letter-spacing:1px;text-transform:uppercase}
+.stat .v{font-family:'JetBrains Mono',monospace;font-size:1.1rem;color:var(--cyan-soft)}
+
+.list{max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:10px;background:var(--ink-2)}
+.list .row{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-size:.82rem;transition:.12s}
+.list .row:last-child{border-bottom:0}
+.list .row:hover{background:rgba(57,230,255,0.07)}
+.list .row .sub{color:var(--text-dim);font-size:.72rem}
+.list::-webkit-scrollbar{width:8px}
+.list::-webkit-scrollbar-thumb{background:rgba(120,160,255,0.25);border-radius:8px}
+
+.comment{padding:8px 0;border-bottom:1px dashed var(--line)}
+.comment .author{color:var(--mint);font-size:.74rem;font-weight:700}
+
+/* QUEUE (YouTube-style) */
+#queue-list{max-height:320px}
+.q-item{display:flex;gap:10px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);transition:.12s}
+.q-item:last-child{border-bottom:0}
+.q-item:hover{background:rgba(57,230,255,0.07)}
+.q-item.playing{background:rgba(57,230,255,0.12);box-shadow:inset 3px 0 0 var(--cyan)}
+.q-item.watched{opacity:.45}
+.q-thumb{width:72px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#000;flex:none;cursor:pointer}
+.q-info{flex:1;min-width:0;cursor:pointer}
+.q-title{font-size:.78rem;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.q-chan{font-size:.68rem;color:var(--text-dim)}
+.q-ctrl{display:flex;flex-direction:column;gap:3px;flex:none}
+.q-ctrl button,.qadd{background:none;border:1px solid var(--line);color:var(--text-dim);border-radius:5px;font-size:.6rem;padding:2px 6px;cursor:pointer;font-family:'JetBrains Mono',monospace;transition:.12s}
+.q-ctrl button:hover,.qadd:hover{color:var(--cyan);border-color:var(--cyan)}
+.badge-new{display:inline-block;background:rgba(70,255,176,0.15);border:1px solid var(--mint);color:var(--mint);font-size:.58rem;padding:1px 6px;border-radius:5px;margin-left:6px;letter-spacing:1px;vertical-align:middle}
+.badge-fresh{display:inline-block;background:rgba(255,207,92,0.12);border:1px solid var(--amber,#ffcf5c);color:var(--amber,#ffcf5c);font-size:.58rem;padding:1px 6px;border-radius:5px;margin-left:6px;letter-spacing:1px;vertical-align:middle}
+.b-score{height:3px;border-radius:2px;margin-top:4px;background:linear-gradient(90deg,var(--mint),var(--cyan));box-shadow:0 0 6px rgba(57,230,255,0.5)}
+
+/* INTRO */
+.intro{position:fixed;inset:0;background:#000;z-index:99999;display:none;align-items:center;justify-content:center}
+.intro video{max-width:92%;max-height:92%;border:1px solid var(--cyan);border-radius:12px;box-shadow:0 0 80px rgba(57,230,255,0.4)}
+.skip{position:absolute;bottom:36px;right:36px;background:rgba(0,0,0,0.6);border:1px solid var(--magenta);color:var(--magenta);font-family:'JetBrains Mono',monospace;font-size:.85rem;padding:9px 20px;border-radius:8px;cursor:pointer}
+
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(120%);background:var(--panel-solid);border:1px solid var(--cyan);color:var(--text);padding:12px 22px;border-radius:10px;font-size:.85rem;z-index:10000;transition:.3s;box-shadow:var(--glow-cyan)}
+.toast.show{transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+
+<div id="intro-screen" class="intro">
+  <video id="intro-video" autoplay playsinline muted></video>
+  <button class="skip" onclick="skipIntro()">SKIP [ESC]</button>
+</div>
+
+<header>
+  <div class="brand">
+    <div class="logo">SUBORDIE</div>
+    <div class="tagline">The only prescription is more subscription</div>
+  </div>
+  <div style="display:flex;align-items:center;gap:16px">
+    <div class="status-bar"><span class="dot"></span><span id="connection-status">Neural core online</span></div>
+    <a id="auth-link" class="btn primary" href="/auth/login" style="text-decoration:none">Connect YouTube</a>
+  </div>
+</header>
+
+<div class="container">
+
+  <div class="controls">
+    <div class="field">
+      <input id="channel-input" placeholder="Enter a creator or concept…" autocomplete="off"
+             onkeydown="if(event.key==='Enter')generateSemanticWeb()">
+    </div>
+    <button class="btn primary" onclick="generateSemanticWeb()">Generate Web</button>
+    <button class="btn" onclick="resolveWeb()" title="Fetch real avatars for the current web (uses YouTube quota for new channels)">Reveal Avatars</button>
+    <button class="btn mint" onclick="refreshQueue()" title="Refresh your daily watch queue">My Queue</button>
+    <button class="btn amber" onclick="syncWatchLater()" title="Import your liked videos + a playlist you own (set SUBORDIE_QUEUE_PLAYLIST_ID). YouTube's Watch Later isn't API-accessible.">Sync Queue</button>
+    <button class="btn" id="lock-center-btn" onclick="toggleLockCenter()" title="Lock the center node in place">Lock Center</button>
+    <button class="btn magenta" id="edit-btn" onclick="toggleManipulation()" title="Add / remove connections">Edit Links</button>
+  </div>
+
+  <div class="deck-bar" id="deck-bar"></div>
+
+  <div class="workspace">
+    <div><div id="network-canvas"></div></div>
+
+    <aside class="glass sidebar">
+      <div class="sidebar-head">
+        <img id="sidebar-thumb" src="" alt="">
+        <h2 id="sidebar-title">Transmission Sync</h2>
+        <button class="btn mint" id="branch-btn" style="display:none;padding:6px 12px;font-size:.72rem" onclick="branchCurrent()" title="Grow the web from this channel">⤵ Branch</button>
+      </div>
+
+      <div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span>📡 Mission Briefing <span id="brief-count" style="text-transform:none"></span></span>
+          <span style="display:flex;gap:6px">
+            <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="loadBriefing(true)" title="Re-scan queue + fresh uploads now">⟳</button>
+            <button class="btn" id="brief-toggle" style="padding:4px 10px;font-size:.66rem" onclick="toggleBriefing()">Hide</button>
+          </span>
+        </div>
+        <div id="brief-list" class="list" style="max-height:280px"><div class="row sub">Scanning the signal…</div></div>
+        <div id="brief-status" class="mono" style="font-size:.66rem;color:var(--text-dim);margin-top:4px"></div>
+      </div>
+
+      <div class="video-frame" id="player-box">
+        <div class="placeholder">Select a node to open its stream</div>
+      </div>
+
+      <div id="video-mode-switch">
+        <button class="btn" onclick="loadChannelVideos('recent')">Latest</button>
+        <button class="btn" onclick="loadChannelVideos('viewCount')">Most Viewed</button>
+      </div>
+
+      <div id="stat-panel" style="display:none">
+        <div class="section-label">Channel Telemetry</div>
+        <div class="stat-grid">
+          <div class="stat"><div class="k">Subscribers</div><div class="v" id="stat-subs">—</div></div>
+          <div class="stat"><div class="k">Views</div><div class="v" id="stat-views">—</div></div>
+          <div class="stat"><div class="k">Likes</div><div class="v" id="stat-likes">—</div></div>
+          <div class="stat"><div class="k">Comments</div><div class="v" id="stat-count">—</div></div>
+        </div>
+      </div>
+
+      <div id="video-meta" class="panel" style="display:none"></div>
+      <div id="channel-video-list" class="list" style="display:none"></div>
+
+      <div id="comm-lbl" class="section-label" style="display:none">Recent Signal</div>
+      <div id="comments-box"></div>
+
+      <div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span>My Live Queue <span id="queue-count" style="text-transform:none"></span></span>
+          <span style="display:flex;gap:6px">
+            <button class="btn mint" style="padding:4px 10px;font-size:.66rem" onclick="playQueue()" title="Play through the queue — auto-advances when each video ends">▶ Play</button>
+            <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="clearQueue()" title="Clear the queue (items move to watched history)">Clear</button>
+          </span>
+        </div>
+        <div id="queue-list" class="list"><div class="row sub">Queue empty — hit Sync Queue (liked videos + your queue playlist) to populate.</div></div>
+      </div>
+
+      <div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span>Watch Vault <span id="vault-count" style="text-transform:none"></span></span>
+          <span style="display:flex;gap:6px">
+            <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="vaultSyncNow()" title="Re-read liked videos + queue playlist, then snapshot the queue into the vault now">⟳ Sync</button>
+            <button class="btn" id="vault-toggle" style="padding:4px 10px;font-size:.66rem" onclick="toggleVault()">Show</button>
+          </span>
+        </div>
+        <div id="vault-list" class="list" style="display:none;max-height:260px"></div>
+        <div id="vault-status" class="mono" style="font-size:.66rem;color:var(--text-dim);margin-top:4px"></div>
+      </div>
+
+      <div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span>My Decks · @FunDumb</span>
+          <button class="btn mint" style="padding:4px 10px;font-size:.66rem" onclick="syncFunDumbNow()">Sync Now</button>
+        </div>
+        <div id="my-decks-mini" class="list" style="max-height:120px">Loading decks…</div>
+        <div id="sched-status" class="mono" style="font-size:.68rem;color:var(--text-dim);margin-top:6px"></div>
+      </div>
+
+      <div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span>Bulk Import Queue</span>
+          <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="toggleImport()">+ Add</button>
+        </div>
+        <div id="import-box" style="display:none">
+          <textarea id="import-text" rows="5"
+            style="width:100%;background:var(--ink-2);border:1px solid var(--line);border-radius:10px;color:var(--text);font-family:'JetBrains Mono',monospace;font-size:.76rem;padding:10px;outline:none;resize:vertical"
+            placeholder="One per line:&#10;Channel Name | Video Title | youtube url | notes&#10;&#10;Veritasium | Some video | https://youtu.be/abc123&#10;Tom Scott"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn primary" style="flex:1" onclick="importQueue()">Import</button>
+            <button class="btn" onclick="toggleImport()">Close</button>
+          </div>
+          <div class="mono" style="font-size:.66rem;color:var(--text-dim);margin-top:6px">
+            Unknown channels get embedded into the core brain automatically.
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+          <span>Export Brain</span>
+          <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="exportChannelsCsv()" title="Download the full channel table as a fresh CSV for Sheets/Excel">⤓ CSV</button>
+        </div>
+        <div class="mono" style="font-size:.66rem;color:var(--text-dim);margin-top:6px">
+          Snapshots every channel in the core brain (no embeddings) — opens in Google Sheets.
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="/matrix-engine.js?v=8"></script>
+</body>
+</html>
