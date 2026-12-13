@@ -205,6 +205,7 @@ header{
     <button class="btn mint" onclick="refreshQueue()" title="Refresh your daily watch queue">My Queue</button>
     <button class="btn amber" onclick="syncWatchLater()" title="Import your liked videos + a playlist you own (set SUBORDIE_QUEUE_PLAYLIST_ID). YouTube's Watch Later isn't API-accessible.">Sync Queue</button>
     <button class="btn" id="lock-center-btn" onclick="toggleLockCenter()" title="Lock the center node in place">Lock Center</button>
+    <button class="btn" onclick="unpinAll()" title="Release all pinned nodes so you can rearrange (or right-click one node to unpin it)">Unpin All</button>
     <button class="btn magenta" id="edit-btn" onclick="toggleManipulation()" title="Add / remove connections">Edit Links</button>
   </div>
 
@@ -309,12 +310,15 @@ header{
       </div>
 
       <div>
-        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
-          <span>Export Brain</span>
-          <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="exportChannelsCsv()" title="Download the full channel table as a fresh CSV for Sheets/Excel">⤓ CSV</button>
+        <div class="section-label" style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <span>Export</span>
+          <span style="display:flex;gap:6px">
+            <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="exportWebCsv()" title="Download only the creators currently on the web/graph">⤓ This Web</button>
+            <button class="btn" style="padding:4px 10px;font-size:.66rem" onclick="exportChannelsCsv()" title="Download the full channel table as a fresh CSV for Sheets/Excel">⤓ Brain</button>
+          </span>
         </div>
         <div class="mono" style="font-size:.66rem;color:var(--text-dim);margin-top:6px">
-          Snapshots every channel in the core brain (no embeddings) — opens in Google Sheets.
+          "This Web" = the creators on screen. "Brain" = every channel in the core DB.
         </div>
       </div>
     </aside>
@@ -323,6 +327,6 @@ header{
 
 <div id="toast" class="toast"></div>
 
-<script src="/matrix-engine.js?v=8"></script>
+<script src="/matrix-engine.js?v=13"></script>
 </body>
 </html>

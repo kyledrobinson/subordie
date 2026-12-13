@@ -88,13 +88,17 @@ function genreColor(genre) {
 /* ---------- node styling helper ---------- */
 function styleNode(n) {
   nodeMeta[n.id] = { youtube_channel_id: n.youtube_channel_id || null };
+  // Personal channels (your playlists/queue) get a gold ring so they stand out.
+  const personalRing = n.personal ? "#ffcf5c" : null;
   if (n.shape === "image" || n.shape === "circularImage") {
     // Server already attached a cached thumbnail — show it as a circular avatar
     // with a genre/center ring. A bad cached URL falls back to BROKEN_AVATAR.
     n.shape = "circularImage";
-    n.color = { border: n.group === "center" ? "#ff46c8" : genreColor(n.group) };
+    n.color = { border: personalRing || (n.group === "center" ? "#ff46c8" : genreColor(n.group)) };
+    if (n.personal) n.borderWidth = 4;
   } else if (n.group !== "center") {
-    n.color = { background: genreColor(n.group), border: "#ffffff22" };
+    n.color = { background: genreColor(n.group), border: personalRing || "#ffffff22" };
+    if (n.personal) n.borderWidth = 4;
   }
   return n;
 }
@@ -142,13 +146,27 @@ function wireNetwork(input) {
   network.on("doubleClick", params => {
     if (params.nodes.length) expandNode(params.nodes[0]);
   });
-  // Drag release → pin the node where you dropped it (build your own constellation).
-  network.on("dragEnd", params => {
-    if (params.nodes.length) {
-      const ups = params.nodes.map(id => ({ id, fixed: { x: true, y: true } }));
-      nodesDS.update(ups);
-    }
+  // Grab → temporarily release so any node (even pinned) moves freely.
+  network.on("dragStart", params => {
+    if (params.nodes.length) nodesDS.update(params.nodes.map(id => ({ id, fixed: false })));
   });
+  // Drop → pin where you left it (build your own constellation).
+  network.on("dragEnd", params => {
+    if (params.nodes.length) nodesDS.update(params.nodes.map(id => ({ id, fixed: { x: true, y: true } })));
+  });
+  // Right-click a node → unpin it so it can be rearranged or rejoin the flow.
+  network.on("oncontext", params => {
+    params.event.preventDefault();
+    const nid = network.getNodeAt(params.pointer.DOM);
+    if (nid) { nodesDS.update({ id: nid, fixed: false }); toast(`Unpinned ${nid}`); }
+  });
+}
+
+/* release every pinned node at once */
+function unpinAll() {
+  if (!nodesDS) { toast("Generate a web first."); return; }
+  nodesDS.update(nodesDS.getIds().map(id => ({ id, fixed: false })));
+  toast("All nodes released — drag to rearrange.");
 }
 
 /* called by the sidebar Branch button */
@@ -158,7 +176,7 @@ function branchCurrent() {
 
 /* ---------- expand a node in place (additive) ---------- */
 function expandNode(id) {
-  if (expandedIds.has(id)) { toast(`${id} already branched.`); return; }
+  if (expandedIds.has(id)) return;  // already branched — the web shows it, no message needed
   if (String(id).startsWith("Concept:")) { toast("Branch from a real channel, not a concept."); return; }
   expandedIds.add(id);
   toast(`Branching from ${id}…`);
@@ -442,35 +460,40 @@ function syncWatchLater() {
     .catch(err => toast(err.message.includes("Login") ? "Connect YouTube first → /auth/login" : err.message));
 }
 
-/* ---------- decks ---------- */
+/* ---------- decks (compact dropdown, sorted by size) ---------- */
 function loadDecks() {
   fetch(`/api/my-playlists`)
     .then(r => r.json())
     .then(data => {
       const bar = document.getElementById("deck-bar");
       const mini = document.getElementById("my-decks-mini");
-      const pls = data.playlists || [];
+      // Sort biggest first, and hide empty decks from the picker (they can't bound anything).
+      const pls = (data.playlists || []).slice().sort((a, b) => (b.tracked_channels || 0) - (a.tracked_channels || 0));
+      const usable = pls.filter(p => (p.tracked_channels || 0) > 0);
 
-      let barHTML = `<button class="deck-btn active" data-tag="" onclick="setDeck('', this)">All <small>· global</small></button>`;
-      barHTML += pls.map(p => {
-        const tag = p.title.toLowerCase();
-        return `<button class="deck-btn" data-tag="${tag}" onclick="setDeck('${tag.replace(/'/g,"\\'")}', this)">${p.title} <small>· ${p.tracked_channels}</small></button>`;
-      }).join("");
-      bar.innerHTML = barHTML;
+      const opts = [`<option value="">All · global discovery</option>`].concat(
+        usable.map(p => `<option value="${escHtml(p.title.toLowerCase())}">${escHtml(p.title)} · ${p.tracked_channels}</option>`)
+      ).join("");
+      bar.innerHTML =
+        `<select id="deck-select" onchange="setDeck(this.value)"
+           style="background:var(--panel-solid);border:1px solid var(--line);color:var(--text);
+                  font-family:'JetBrains Mono',monospace;font-size:.82rem;padding:8px 12px;
+                  border-radius:8px;max-width:340px;cursor:pointer">${opts}</select>
+         <span class="mono" style="font-size:.7rem;color:var(--text-dim);margin-left:10px">${usable.length} decks</span>`;
 
-      mini.innerHTML = pls.length
-        ? pls.map(p => `<div class="row"><div>${p.title}</div><div class="sub">${p.tracked_channels} channels · synced ${p.last_synced || "—"}</div></div>`).join("")
+      mini.innerHTML = usable.length
+        ? usable.map(p => `<div class="row"><div>${escHtml(p.title)}</div><div class="sub">${p.tracked_channels} channels · synced ${p.last_synced || "—"}</div></div>`).join("")
         : `<div class="row sub">No decks yet. Run a @FunDumb sync.</div>`;
     })
     .catch(() => {
       document.getElementById("my-decks-mini").innerHTML = `<div class="row sub">Decks unavailable.</div>`;
     });
 }
-function setDeck(tag, el) {
+function setDeck(tag) {
   activeDeck = tag;
-  document.querySelectorAll(".deck-btn").forEach(b => b.classList.remove("active"));
-  if (el) el.classList.add("active");
-  setStatus(tag ? `Deck locked · ${tag}` : "Global discovery");
+  setStatus(tag ? `Deck bound · ${tag}` : "Global discovery");
+  const sel = document.getElementById("deck-select");
+  if (sel && sel.value !== tag) sel.value = tag;
 }
 
 /* ---------- graph controls ---------- */
@@ -574,7 +597,7 @@ function loadBriefing(force) {
       if (count) count.textContent = briefItems.length ? `· ${briefItems.length} signals` : "";
       const status = document.getElementById("brief-status");
       if (status) status.textContent =
-        `Scanned ${d.tracked_feeds} feeds · taste profile from ${d.taste_profile_channels} channels · ${(d.generated_at || "").replace("T", " ")}`;
+        `${d.fresh_count || 0} recent uploads · scanned ${d.tracked_feeds} feeds · ${(d.generated_at || "").replace("T", " ")}`;
       if (!briefOpen) return d;
       if (!briefItems.length) {
         box.innerHTML = `<div class="row sub">No signals yet — queue some videos and the agent learns your taste.</div>`;
@@ -582,7 +605,10 @@ function loadBriefing(force) {
       }
       box.innerHTML = briefItems.map((b, idx) => {
         const pct = Math.max(5, Math.min(99, Math.round(b.score * 100)));
-        const badge = b.type === "new_upload" ? `<span class="badge-fresh">FRESH</span>` : "";
+        const age = b.type === "new_upload"
+          ? (b.age_hours < 1 ? "<1h" : b.age_hours < 48 ? `${Math.round(b.age_hours)}h` : `${Math.round(b.age_hours / 24)}d`)
+          : "";
+        const badge = b.type === "new_upload" ? `<span class="badge-fresh">FRESH · ${age}</span>` : "";
         const act = b.type === "new_upload"
           ? `<button onclick="event.stopPropagation();briefQueue(${idx})" title="Add to play queue (next)">▲ queue</button>`
           : `<button onclick="event.stopPropagation();playQueueItem(${b.id})" title="Play from queue">▶</button>`;
@@ -742,6 +768,29 @@ function exportChannelsCsv() {
   window.location = "/api/admin/export-channels.csv";
 }
 
+/* ---------- export just the creators currently on the web/graph ---------- */
+function exportWebCsv() {
+  if (!nodesDS || !nodesDS.length) { toast("Generate a web first."); return; }
+  const csvCell = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+  const rows = [["channel_name", "match_percent", "genre", "youtube_channel_id", "youtube_url", "is_center", "branched"]];
+  nodesDS.get().forEach(n => {
+    const name = String(n.id).replace(/^Concept:\s*/, "");
+    const ytid = (nodeMeta[n.id] && nodeMeta[n.id].youtube_channel_id) || n.youtube_channel_id || "";
+    const pct = n.similarity != null ? Math.round(n.similarity * 100) : "";
+    const url = ytid ? `https://www.youtube.com/channel/${ytid}` : "";
+    rows.push([name, pct, n.group || "", ytid, url, n.group === "center" ? "yes" : "", expandedIds.has(n.id) ? "yes" : ""]);
+  });
+  const csv = rows.map(r => r.map(csvCell).join(",")).join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  const seed = (nodesDS.get().find(n => n.group === "center") || {}).id || "web";
+  a.download = `subordie_web_${String(seed).replace(/[^a-z0-9]+/gi, "_").slice(0, 40)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(`Exported ${nodesDS.length} creators from this web.`);
+}
+
 /* ---------- @FunDumb sync + scheduler ---------- */
 function syncFunDumbNow() {
   toast("Syncing @FunDumb playlists…");
@@ -774,7 +823,9 @@ function playRetroIntro() {
   const screen = document.getElementById("intro-screen");
   const video = document.getElementById("intro-video");
   if (!screen || !video) return;
-  const isMobile = window.matchMedia("(max-width: 768px)").matches;
+  const isMobile = Boolean(navigator.userAgentData && navigator.userAgentData.mobile)
+    || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+    || window.matchMedia("(max-width: 900px), (pointer: coarse)").matches;
   video.src = isMobile ? "/videos/RetroIntroShorts.mp4" : "/videos/RetroIntro.mp4";
   screen.style.display = "flex";
   const hide = () => { screen.style.display = "none"; };

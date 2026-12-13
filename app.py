@@ -25,7 +25,7 @@ from datetime import timedelta
 
 import numpy as np
 import pandas as pd
-from flask import Flask, request, redirect, url_for, session, jsonify
+from flask import Flask, request, redirect, url_for, session, jsonify, Response
 
 # --- optional .env loading (no hard dependency) ---
 try:
@@ -64,6 +64,13 @@ SYNC_ENABLED = os.getenv("SUBORDIE_SYNC_ENABLED", "1") == "1"
 # videos are never lost, even across Postgres resets or queue clears.
 VAULT_FILE = os.path.join(BASE_DIR, "config", "queue_vault.sqlite")
 VAULT_HOURS = min(4, max(2, int(os.getenv("SUBORDIE_QUEUE_VAULT_HOURS", "3"))))
+
+# Mission Briefing: scan enough personally relevant channels to find current uploads,
+# then keep the visible feed recent. Public YouTube RSS does not consume API quota.
+BRIEFING_FEED_LIMIT = min(500, max(30, int(os.getenv("SUBORDIE_BRIEFING_FEED_LIMIT", "160"))))
+BRIEFING_MAX_AGE_HOURS = min(720, max(24, int(os.getenv("SUBORDIE_BRIEFING_MAX_AGE_HOURS", "168"))))
+BRIEFING_FRESH_LIMIT = min(30, max(1, int(os.getenv("SUBORDIE_BRIEFING_FRESH_LIMIT", "24"))))
+BRIEFING_TOTAL_LIMIT = 30
 
 CSV_FILE_PATH = os.path.join(BASE_DIR, "YT-text-All-June_CLEAN.csv")
 if not os.path.exists(CSV_FILE_PATH):
@@ -546,10 +553,16 @@ def index():
     return app.send_static_file("index.html")
 
 
+def get_oauth_redirect_uri():
+    """Return the configured public callback or derive it from the request."""
+    configured_uri = os.getenv("SUBORDIE_OAUTH_REDIRECT_URI", "").strip()
+    return configured_uri or url_for("oauth2callback", _external=True)
+
+
 @app.route("/auth/login")
 def login():
     flow = google_auth_oauthlib.flow.Flow.from_client_secrets_file(CLIENT_SECRETS_FILE, scopes=SCOPES)
-    flow.redirect_uri = url_for("oauth2callback", _external=True)
+    flow.redirect_uri = get_oauth_redirect_uri()
     auth_url, state = flow.authorization_url(access_type="offline", include_granted_scopes="true", prompt="consent")
     session["state"] = state
     return redirect(auth_url)
@@ -559,7 +572,7 @@ def login():
 def oauth2callback():
     state = session.get("state")
     flow = google_auth_oauthlib.flow.Flow.from_client_secrets_file(CLIENT_SECRETS_FILE, scopes=SCOPES, state=state)
-    flow.redirect_uri = url_for("oauth2callback", _external=True)
+    flow.redirect_uri = get_oauth_redirect_uri()
     flow.fetch_token(authorization_response=request.url)
     c = flow.credentials
     creds_dict = {
@@ -647,26 +660,16 @@ def get_recommendation_web():
     conn = get_conn()
     try:
         cur = conn.cursor()
-        # Tiered name match: exact > prefix > word-boundary. This stops short queries
-        # like "ai" from matching the middle of unrelated names ("Bl-ai-ltail Studio").
-        # If nothing matches strongly, seed_row stays None -> concept/vector search.
-        import re as _re
-        word_pat = r'\m' + _re.escape(target_input)   # \m = word boundary in Postgres regex
+        # Only an exact creator name selects a channel seed. Partial names and ordinary
+        # words stay concept searches, so "skateboarding" is not hijacked by a channel
+        # such as "Skateboarding Nation".
         cur.execute("""
             SELECT channel_name, content_type, passions, vibe_tags, embedding, youtube_channel_id, thumbnail_url
             FROM creator_intelligence
             WHERE channel_name ILIKE %(exact)s
-               OR channel_name ILIKE %(prefix)s
-               OR channel_name ~* %(word)s
-            ORDER BY
-                (CASE
-                    WHEN channel_name ILIKE %(exact)s  THEN 3
-                    WHEN channel_name ILIKE %(prefix)s THEN 2
-                    ELSE 1
-                 END) DESC,
-                subscriber_count DESC NULLS LAST
+            ORDER BY subscriber_count DESC NULLS LAST
             LIMIT 1;
-        """, {"exact": target_input, "prefix": f"{target_input}%", "word": word_pat})
+        """, {"exact": target_input})
         seed_row = cur.fetchone()
 
         is_keyword = seed_row is None
@@ -685,6 +688,74 @@ def get_recommendation_web():
             seed_vector = embed_one(target_input)
             node_label = f"⚡ {target_input.upper()} CLUSTER"
 
+        # PERSONAL SIGNAL: channels you've curated (any playlist) or queued/liked.
+        # These get a ranking boost so your own crypto/mining channels surface first.
+        cur.execute("""
+            SELECT LOWER(channel_name) FROM playlist_memberships
+            UNION
+            SELECT LOWER(channel_name) FROM daily_watch_queue;
+        """)
+        personal = {r[0] for r in cur.fetchall()}
+
+        candidates = {}
+
+        # Keyword searches are lexical-first. Exact PostgreSQL tag/content-type matches
+        # outrank full-text matches, which both outrank semantic-only neighbors.
+        if is_keyword:
+            lexical_params = {
+                "query": target_input,
+                "exact": target_input,
+                "seed": seed_vector,
+                "seed_name": seed_name,
+                "deck": deck_channel_names,
+            }
+            deck_filter = "AND LOWER(channel_name) = ANY(%(deck)s)" if deck_channel_names else ""
+            cur.execute(f"""
+                SELECT channel_name, content_type, passions, vibe_tags,
+                       (embedding <=> %(seed)s) AS distance, youtube_channel_id, thumbnail_url,
+                       CASE
+                           WHEN content_type ILIKE %(exact)s
+                             OR EXISTS (
+                                 SELECT 1
+                                 FROM unnest(
+                                     COALESCE(passions, ARRAY[]::TEXT[])
+                                     || COALESCE(vibe_tags, ARRAY[]::TEXT[])
+                                 ) AS tag
+                                 WHERE tag ILIKE %(exact)s
+                             )
+                           THEN 2 ELSE 1
+                       END AS lexical_tier,
+                       ts_rank_cd(
+                           to_tsvector('english', concat_ws(' ',
+                               COALESCE(channel_name, ''),
+                               COALESCE(content_type, ''),
+                               COALESCE(array_to_string(passions, ' '), ''),
+                               COALESCE(array_to_string(vibe_tags, ' '), ''),
+                               COALESCE(raw_notes, '')
+                           )),
+                           plainto_tsquery('english', %(query)s)
+                       ) AS lexical_rank
+                FROM creator_intelligence
+                WHERE channel_name != %(seed_name)s
+                  AND embedding IS NOT NULL
+                  {deck_filter}
+                  AND to_tsvector('english', concat_ws(' ',
+                      COALESCE(channel_name, ''),
+                      COALESCE(content_type, ''),
+                      COALESCE(array_to_string(passions, ' '), ''),
+                      COALESCE(array_to_string(vibe_tags, ' '), ''),
+                      COALESCE(raw_notes, '')
+                  )) @@ plainto_tsquery('english', %(query)s)
+                ORDER BY lexical_tier DESC, lexical_rank DESC, distance ASC
+                LIMIT 80;
+            """, lexical_params)
+            for name, ct, passions, vibes, dist, yt_id, thumb_url, tier, text_rank in cur.fetchall():
+                candidates[name] = {
+                    "name": name, "ct": ct, "passions": passions, "vibes": vibes,
+                    "dist": dist, "yt_id": yt_id, "thumb": thumb_url,
+                    "lexical_tier": int(tier), "lexical_rank": float(text_rank or 0.0),
+                }
+
         if deck_channel_names:
             cur.execute("""
                 SELECT channel_name, content_type, passions, vibe_tags,
@@ -702,19 +773,43 @@ def get_recommendation_web():
                 ORDER BY embedding <=> %s LIMIT 80;
             """, (seed_vector, seed_name, seed_vector))
 
-        scored = []
         for name, ct, passions, vibes, dist, yt_id, thumb_url in cur.fetchall():
+            candidates.setdefault(name, {
+                "name": name, "ct": ct, "passions": passions, "vibes": vibes,
+                "dist": dist, "yt_id": yt_id, "thumb": thumb_url,
+                "lexical_tier": 0, "lexical_rank": 0.0,
+            })
+
+        scored = []
+        for candidate in candidates.values():
+            name = candidate["name"]
+            ct = candidate["ct"]
+            passions = candidate["passions"]
+            vibes = candidate["vibes"]
+            dist = candidate["dist"]
+            yt_id = candidate["yt_id"]
+            thumb_url = candidate["thumb"]
             cos_sim = 1.0 - float(dist)
             if is_keyword:
-                score = cos_sim
+                score = (
+                    candidate["lexical_tier"] * 2.0
+                    + min(candidate["lexical_rank"], 1.0)
+                    + cos_sim
+                )
             else:
                 p_overlap = len(seed_passions & set(passions or []))
                 v_overlap = len(seed_vibes & set(vibes or []))
                 score = p_overlap * 0.2 + v_overlap * 0.1 + cos_sim * 0.7
                 if ct == seed_ct:
                     score += 0.15
+            # Personal curation is king: boost channels from your playlists/queue so they
+            # rank above generic matches (while still gated by semantic relevance).
+            is_personal = name.lower() in personal
+            if is_personal:
+                score += float(os.getenv("SUBORDIE_PERSONAL_BOOST", "0.30"))
             scored.append({"name": name, "genre": ct, "score": score,
-                           "similarity": cos_sim, "youtube_channel_id": yt_id, "thumb": thumb_url})
+                           "similarity": cos_sim, "youtube_channel_id": yt_id,
+                           "thumb": thumb_url, "personal": is_personal})
         cur.close()
     finally:
         put_conn(conn)
@@ -768,9 +863,10 @@ def get_recommendation_web():
         nodes[0].update({"image": thumb[seed_yt_id], "shape": "image", "size": 42})
     edges = []
     for m in top:
-        nd = {"id": m["name"], "label": f"{m['name']}\n{int(m['similarity']*100)}%",
+        star = "★ " if m.get("personal") else ""
+        nd = {"id": m["name"], "label": f"{star}{m['name']}\n{int(m['similarity']*100)}%",
               "group": m["genre"], "value": 20, "youtube_channel_id": m["youtube_channel_id"],
-              "similarity": round(m["similarity"], 3)}
+              "similarity": round(m["similarity"], 3), "personal": bool(m.get("personal"))}
         if m["youtube_channel_id"] and m["youtube_channel_id"] in thumb:
             nd.update({"image": thumb[m["youtube_channel_id"]], "shape": "image", "size": 30})
         nodes.append(nd)
@@ -1280,7 +1376,11 @@ def fetch_channel_rss(channel_id):
     entries = []
     try:
         url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
-        with urllib.request.urlopen(url, timeout=6) as r:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "SuborDie/1.0 (+https://subordie.com)",
+            "Accept": "application/atom+xml, application/xml;q=0.9, */*;q=0.8",
+        })
+        with urllib.request.urlopen(req, timeout=6) as r:
             root = ET.fromstring(r.read())
         ns = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015"}
         for e in root.findall("a:entry", ns)[:5]:
@@ -1289,9 +1389,12 @@ def fetch_channel_rss(channel_id):
                 "title": e.findtext("a:title", default="", namespaces=ns),
                 "published": e.findtext("a:published", default="", namespaces=ns),
             })
+        RSS_CACHE[channel_id] = (now, entries)
     except Exception as ex:
         print(f"[BRIEFING] RSS fail {channel_id}: {ex}")
-    RSS_CACHE[channel_id] = (now, entries)
+        # A temporary YouTube/network failure must not replace a usable cached feed.
+        if hit:
+            return hit[1]
     return entries
 
 
@@ -1328,15 +1431,35 @@ def get_briefing():
             ORDER BY q.position ASC NULLS LAST, q.created_at ASC LIMIT 40;
         """)
         queued = cur.fetchall()
-        # 3) Channels worth polling for fresh uploads (queue or deck members with ids).
+        # 3) Channels worth polling for fresh uploads. Queue channels lead, followed by
+        # recently active deck channels; the old unordered LIMIT 30 missed most uploads.
         cur.execute("""
-            SELECT DISTINCT ci.channel_name, ci.youtube_channel_id, ci.embedding
+            WITH interest AS (
+                SELECT channel_name, MAX(activity_at) AS activity_at, MAX(priority) AS priority
+                FROM (
+                    SELECT channel_name,
+                           MAX(COALESCE(watched_at, created_at)) AS activity_at,
+                           3 AS priority
+                    FROM daily_watch_queue
+                    GROUP BY channel_name
+                    UNION ALL
+                    SELECT pm.channel_name,
+                           MAX(COALESCE(pm.added_to_playlist_at, p.last_synced_at)) AS activity_at,
+                           2 AS priority
+                    FROM playlist_memberships pm
+                    JOIN user_playlists p ON p.id = pm.playlist_id
+                    GROUP BY pm.channel_name
+                ) signals
+                GROUP BY channel_name
+            )
+            SELECT ci.channel_name, ci.youtube_channel_id, ci.embedding
             FROM creator_intelligence ci
+            JOIN interest i ON i.channel_name = ci.channel_name
             WHERE ci.youtube_channel_id IS NOT NULL
-              AND (ci.channel_name IN (SELECT channel_name FROM daily_watch_queue)
-                   OR ci.channel_name IN (SELECT channel_name FROM playlist_memberships))
-            LIMIT 30;
-        """)
+            ORDER BY i.priority DESC, i.activity_at DESC NULLS LAST,
+                     ci.subscriber_count DESC NULLS LAST, ci.channel_name
+            LIMIT %s;
+        """, (BRIEFING_FEED_LIMIT,))
         tracked = cur.fetchall()
         cur.close()
     finally:
@@ -1359,7 +1482,7 @@ def get_briefing():
     # Poll RSS feeds in parallel (each is cached for 30 min).
     fresh_by_channel = {}
     if tracked:
-        with ThreadPoolExecutor(max_workers=8) as ex:
+        with ThreadPoolExecutor(max_workers=min(20, len(tracked))) as ex:
             results = ex.map(lambda t: (t[0], t[2], fetch_channel_rss(t[1])), tracked)
             for chan, emb, entries in results:
                 fresh_by_channel[chan] = (emb, entries)
@@ -1370,16 +1493,19 @@ def get_briefing():
     candidates = []   # (kind, payload, channel_emb, title)
     for qid, chan, title, vid, emb in queued:
         candidates.append(("queued", {"id": qid, "channel": chan, "title": title, "video_id": vid}, emb, title or chan or ""))
+    seen_fresh_ids = set(queued_vids)
     for chan, (emb, entries) in fresh_by_channel.items():
         for e in entries:
-            if not e["video_id"] or e["video_id"] in queued_vids:
+            if not e["video_id"] or e["video_id"] in seen_fresh_ids:
                 continue
             try:
-                age_h = (now_utc - datetime.fromisoformat(e["published"])).total_seconds() / 3600
+                published_at = datetime.fromisoformat(e["published"].replace("Z", "+00:00"))
+                age_h = max(0.0, (now_utc - published_at).total_seconds() / 3600)
             except Exception:
-                age_h = 999
-            if age_h > 72:
                 continue
+            if age_h > BRIEFING_MAX_AGE_HOURS:
+                continue
+            seen_fresh_ids.add(e["video_id"])
             candidates.append(("new_upload",
                                {"channel": chan, "title": e["title"], "video_id": e["video_id"],
                                 "published": e["published"], "age_hours": round(age_h, 1)},
@@ -1396,19 +1522,32 @@ def get_briefing():
             reasons = ["In your queue — you already chose this", f"{int(t_match * 100)}% taste match"]
         else:
             age_h = payload["age_hours"]
-            fresh = 0.15 if age_h <= 24 else 0.07
-            score = 0.5 * t_match + 0.35 * c_match + fresh
+            recency = max(0.0, 1.0 - (age_h / BRIEFING_MAX_AGE_HOURS))
+            score = 0.35 * t_match + 0.25 * c_match + 0.40 * recency
+            payload["freshness_tier"] = 2 if age_h <= 24 else (1 if age_h <= 72 else 0)
             reasons = [f"Fresh upload · {int(age_h)}h ago", f"{int(t_match * 100)}% taste match"]
         payload.update({"type": kind, "score": round(min(score, 0.99), 3), "reasons": reasons})
         items.append(payload)
 
-    items.sort(key=lambda x: x["score"], reverse=True)
+    fresh_items = [i for i in items if i["type"] == "new_upload"]
+    queue_items = [i for i in items if i["type"] == "queued"]
+    fresh_items.sort(
+        key=lambda x: (x.get("freshness_tier", 0), x["score"], -x.get("age_hours", 9999)),
+        reverse=True,
+    )
+    queue_items.sort(key=lambda x: x["score"], reverse=True)
+    selected_fresh = fresh_items[:BRIEFING_FRESH_LIMIT]
+    queue_slots = BRIEFING_TOTAL_LIMIT - len(selected_fresh)
+    selected_items = selected_fresh + queue_items[:queue_slots]
     data = {
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "taste_profile_channels": len(profile_rows),
         "tracked_feeds": len(tracked),
         "queued_count": len(queued),
-        "items": items[:30],
+        "fresh_count": len(selected_fresh),
+        "fresh_candidates": len(fresh_items),
+        "fresh_window_hours": BRIEFING_MAX_AGE_HOURS,
+        "items": selected_items,
     }
     BRIEFING_CACHE.update({"at": _time.time(), "data": data})
     return jsonify(data)

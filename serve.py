@@ -41,4 +41,4 @@ if __name__ == "__main__":
 
     print(f"[SUBORDIE] waitress serving on http://{host}:{port}  (threads={threads})")
     print("[SUBORDIE] front this with Cloudflare Tunnel or nginx+HTTPS; do not expose the raw port.")
-    serve(app, host=host, port=port, threads=threads)
+    serve(app, host=host, port=port, threads=threads, trusted_proxy="*", trusted_proxy_count=1, trusted_proxy_headers={"x-forwarded-for","x-forwarded-host","x-forwarded-proto","x-forwarded-port"})

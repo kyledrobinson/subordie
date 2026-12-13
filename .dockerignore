@@ -1,0 +1,12 @@
+.git
+.env
+venv
+__pycache__
+*.pyc
+*.pyo
+*.log
+APPLICATION_RECORD.html
+CHANGES.md
+DEPLOY_*.md
+HOSTING_GAMEPLAN.md
+starter.md
