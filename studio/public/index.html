@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SUBORDIE // Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;900&family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap">
+<script src="/vis-network.min.js"></script>
+<style>
+:root{
+  --ink:#07080f; --ink-2:#0b0e1c; --card:#0f1326; --line:rgba(130,160,255,.16); --line-2:rgba(130,160,255,.3);
+  --cyan:#39e6ff; --magenta:#ff46c8; --mint:#46ffb0; --amber:#ffcf5c; --violet:#b78bff;
+  --text:#dde5ff; --dim:#8a95c2; --faint:#5d678f;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  color:var(--text);font-family:'Space Grotesk',system-ui,sans-serif;font-size:15px;
+  background:radial-gradient(1100px 600px at 85% -10%,rgba(255,70,200,.07),transparent 60%),
+             radial-gradient(900px 600px at -10% 10%,rgba(57,230,255,.08),transparent 55%),var(--ink);
+  display:flex;flex-direction:column;min-height:100vh;
+}
+.mono{font-family:'JetBrains Mono',monospace}
+button{font-family:inherit;color:inherit}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:18px;padding:12px 22px;border-bottom:1px solid var(--line)}
+.logo{font-family:'Orbitron',sans-serif;font-weight:900;font-size:1.35rem;letter-spacing:6px;
+  background:linear-gradient(90deg,var(--cyan),var(--magenta));-webkit-background-clip:text;background-clip:text;color:transparent}
+.logo small{font-size:.6rem;letter-spacing:3px;color:var(--mint);-webkit-text-fill-color:var(--mint);margin-left:8px;font-weight:600}
+.tagline{font-size:.7rem;letter-spacing:2px;text-transform:uppercase;color:var(--faint);flex:1}
+.who{font-size:.72rem;color:var(--dim)}
+.who b{color:var(--mint);font-weight:500}
+
+/* ---------- search ---------- */
+.search{padding:14px 22px 6px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.search input{flex:1;min-width:240px;max-width:520px;background:var(--card);border:1px solid var(--line);color:var(--text);
+  font-family:'JetBrains Mono',monospace;font-size:.92rem;padding:11px 14px;border-radius:10px;outline:none}
+.search input:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(57,230,255,.12)}
+.btn{border:1px solid var(--line);background:rgba(57,230,255,.06);color:#bff3ff;font-weight:600;font-size:.76rem;
+  letter-spacing:.8px;text-transform:uppercase;padding:10px 16px;border-radius:10px;cursor:pointer;transition:.12s}
+.btn:hover{border-color:var(--cyan);background:rgba(57,230,255,.14)}
+.btn.go{background:linear-gradient(90deg,rgba(57,230,255,.22),rgba(255,70,200,.22));border-color:var(--cyan);color:#fff}
+.btn.sm{padding:5px 10px;font-size:.66rem;border-radius:8px}
+.btn.on{background:var(--cyan);color:var(--ink);border-color:var(--cyan)}
+.modes{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--card);color:var(--dim);font-size:.74rem;padding:7px 12px;
+  border-radius:999px;cursor:pointer;transition:.12s;white-space:nowrap}
+.chip:hover{color:var(--text);border-color:var(--line-2)}
+.chip.on{background:var(--magenta);border-color:var(--magenta);color:var(--ink);font-weight:700}
+.hint{padding:0 22px 8px;font-size:.78rem;color:var(--dim);min-height:1.5em}
+.hint b{color:var(--amber);font-weight:500}
+
+.lanes{padding:0 22px 10px;display:none;gap:6px;flex-wrap:wrap;align-items:center}
+.lanes .lbl{font-size:.66rem;letter-spacing:2px;text-transform:uppercase;color:var(--faint);margin-right:4px}
+.lane{border:1px solid rgba(183,139,255,.35);color:var(--violet);background:rgba(183,139,255,.07);
+  font-size:.72rem;padding:5px 10px;border-radius:8px;cursor:pointer}
+.lane:hover{background:rgba(183,139,255,.18)}
+.lane small{opacity:.65;margin-left:4px}
+
+/* ---------- main ---------- */
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:16px;padding:0 22px 18px;min-height:0}
+@media(max-width:1050px){main{grid-template-columns:1fr}}
+.stage{position:relative;min-height:560px;border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  background:radial-gradient(700px 420px at 50% 45%,rgba(57,230,255,.05),transparent 70%),var(--ink-2)}
+#graph{position:absolute;inset:0}
+.stage-tools{position:absolute;top:10px;left:10px;display:flex;gap:6px;z-index:5;flex-wrap:wrap}
+.stage-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;
+  color:var(--dim);padding:30px;line-height:1.7;pointer-events:none}
+.stage-empty b{color:var(--text)}
+.legend{position:absolute;bottom:10px;left:12px;font-size:.68rem;color:var(--faint);z-index:5;display:flex;gap:14px;flex-wrap:wrap}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+
+.panel{border:1px solid var(--line);border-radius:14px;background:rgba(15,19,38,.75);display:flex;flex-direction:column;min-height:560px;max-height:calc(100vh - 190px)}
+@media(max-width:1050px){.panel{max-height:none}}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tab{flex:1;padding:12px 6px;text-align:center;font-size:.74rem;letter-spacing:1.4px;text-transform:uppercase;font-weight:600;
+  color:var(--dim);cursor:pointer;border-bottom:2px solid transparent;background:none;border-top:0;border-left:0;border-right:0}
+.tab.on{color:var(--cyan);border-bottom-color:var(--cyan)}
+.pane{display:none;flex:1;overflow-y:auto;padding:14px}
+.pane.on{display:block}
+.pane::-webkit-scrollbar{width:8px}.pane::-webkit-scrollbar-thumb{background:rgba(130,160,255,.25);border-radius:8px}
+.explain{font-size:.78rem;color:var(--dim);line-height:1.5;margin:0 0 10px}
+.explain b{color:var(--text);font-weight:500}
+.row-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.seg{border:1px solid var(--line);background:none;color:var(--dim);font-size:.72rem;padding:5px 10px;border-radius:8px;cursor:pointer}
+.seg.on{color:var(--ink);background:var(--mint);border-color:var(--mint);font-weight:700}
+.seg.lane-f.on{background:var(--violet);border-color:var(--violet)}
+
+.item{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.thumb{width:112px;height:63px;border-radius:7px;object-fit:cover;background:#000;flex:none;cursor:pointer}
+.it-main{flex:1;min-width:0}
+.it-title{font-size:.86rem;line-height:1.3;cursor:pointer;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.it-title:hover{color:var(--cyan)}
+.it-meta{font-size:.72rem;color:var(--dim);margin-top:3px}
+.it-meta .ch{color:#b9c4f0;cursor:pointer}.it-meta .ch:hover{color:var(--cyan)}
+.it-why{font-size:.7rem;color:var(--faint);margin-top:2px}
+.tag{font-family:'JetBrains Mono',monospace;font-size:.62rem;padding:1px 6px;border-radius:5px;border:1px solid;margin-left:5px}
+.tag.new{color:var(--mint);border-color:rgba(70,255,176,.4)}
+.tag.lane-t{color:var(--violet);border-color:rgba(183,139,255,.4)}
+.tag.disc{color:var(--amber);border-color:rgba(255,207,92,.4)}
+.tag.live{color:#ff6b6b;border-color:rgba(255,107,107,.55)}
+.tag.soon{color:var(--amber);border-color:rgba(255,207,92,.4)}
+.tag.yw{color:var(--cyan);border-color:rgba(57,230,255,.4)}
+.it-act{display:flex;flex-direction:column;gap:4px;flex:none}
+.ico{width:28px;height:26px;border:1px solid var(--line);background:none;border-radius:6px;cursor:pointer;color:var(--dim);font-size:.8rem}
+.ico:hover{color:var(--cyan);border-color:var(--cyan)}
+.empty{color:var(--dim);font-size:.82rem;padding:18px 4px;line-height:1.6}
+.foot{font-size:.68rem;color:var(--faint);margin-top:10px;line-height:1.5}
+
+.player{aspect-ratio:16/9;background:#000;border-radius:10px;overflow:hidden;margin-bottom:12px;display:none}
+.player.on{display:block}
+.player iframe,.player>div{width:100%;height:100%;border:0}
+.ch-head{display:flex;gap:12px;align-items:center;margin-bottom:10px}
+.ch-head img{width:52px;height:52px;border-radius:50%;border:1px solid var(--cyan);object-fit:cover;background:#000}
+.ch-head h2{font-size:1.05rem;margin:0;flex:1}
+.ch-sub{font-size:.74rem;color:var(--dim)}
+.notes{font-size:.78rem;color:var(--dim);line-height:1.5;margin:8px 0 12px}
+
+.yt{font-size:.7rem;text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--dim);display:none;white-space:nowrap}
+.yt.bad{color:var(--amber);border-color:rgba(255,207,92,.5)}
+.yt.good{color:var(--mint);border-color:rgba(70,255,176,.35)}
+.intro{position:fixed;inset:0;background:#000;z-index:99999;display:none;align-items:center;justify-content:center}
+.intro video{max-width:94%;max-height:94%;border-radius:12px;box-shadow:0 0 80px rgba(57,230,255,.35)}
+.intro button{position:absolute;bottom:30px;right:30px;background:rgba(0,0,0,.6);border:1px solid var(--magenta);color:var(--magenta);
+  font-family:'JetBrains Mono',monospace;font-size:.8rem;padding:8px 18px;border-radius:8px;cursor:pointer}
+.toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,140%);background:var(--card);border:1px solid var(--cyan);
+  padding:10px 18px;border-radius:10px;font-size:.82rem;z-index:99;transition:.25s;max-width:80vw}
+.toast.show{transform:translate(-50%,0)}
+</style>
+</head>
+<body>
+
+<div class="intro" id="intro">
+  <video id="intro-video" playsinline muted></video>
+  <button id="intro-skip">SKIP [ESC]</button>
+</div>
+
+<header>
+  <div class="logo">SUBORDIE<small>STUDIO</small></div>
+  <div class="tagline">The only prescription is more subscription</div>
+  <div class="who" id="who"></div>
+  <a class="yt" id="yt" href="/studio/login"></a>
+</header>
+
+<div class="search">
+  <input id="q" placeholder="A creator, a topic, or two things:  poker + woodworking" autocomplete="off">
+  <button class="btn go" id="go">Explore</button>
+  <div class="modes" id="modes">
+    <button class="chip on" data-mode="focused">Focused</button>
+    <button class="chip" data-mode="diverse">Diverse</button>
+    <button class="chip" data-mode="fresh_faces">Fresh faces</button>
+    <button class="chip" data-mode="bridge">Bridge A + B</button>
+    <button class="chip" data-mode="wildcard">Wildcard</button>
+  </div>
+</div>
+<div class="hint" id="hint"></div>
+<div class="lanes" id="lanes"></div>
+
+<main>
+  <section class="stage">
+    <div class="stage-tools">
+      <button class="btn sm on" id="auto">Auto-branch: on</button>
+      <button class="btn sm" id="reveal" title="Look up YouTube IDs and avatars for creators on this map and save them to the database (uses quota only for creators not yet on file)">Reveal avatars</button>
+      <button class="btn sm" id="unpin">Unpin all</button>
+      <button class="btn sm" id="mapfresh">What's new on this map</button>
+      <button class="btn sm" id="export">Export map</button>
+    </div>
+    <div id="graph"></div>
+    <div class="stage-empty" id="stage-empty">
+      <div><b>Start anywhere.</b><br>Type a creator or an idea above, or tap one of your lanes.<br>
+      Click a creator to open them. Drag to pin. Right-click to unpin.</div>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--magenta)"></i>where you started</span>
+      <span><i style="border:2px solid var(--amber)"></i>you've liked them</span>
+      <span><i style="border:2px solid var(--mint)"></i>uploaded in the last 3 days</span>
+      <span><i style="border:2px solid var(--cyan)"></i>already branched</span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="tabs">
+      <button class="tab on" data-tab="fresh">Fresh</button>
+      <button class="tab" data-tab="channel">Creator</button>
+      <button class="tab" data-tab="queue">Queue</button>
+    </div>
+
+    <div class="pane on" id="pane-fresh">
+      <div class="player" id="player-fresh"></div>
+      <div class="row-chips" id="fresh-seg">
+        <button class="seg on" data-seg="you">For you</button>
+        <button class="seg" data-seg="disc">New to you</button>
+        <button class="seg" data-seg="map">On this map</button>
+      </div>
+      <div class="row-chips" id="fresh-sort">
+        <button class="seg on" data-sort="new">Newest first</button>
+        <button class="seg" data-sort="match">Best match</button>
+      </div>
+      <p class="explain" id="fresh-explain"></p>
+      <div class="row-chips" id="fresh-lanes"></div>
+      <div id="fresh-list"><div class="empty">Loading…</div></div>
+      <div class="foot" id="fresh-foot"></div>
+    </div>
+
+    <div class="pane" id="pane-channel">
+      <div class="empty" id="ch-empty">Click a creator on the map (or a channel name in any list) to open them here.</div>
+      <div id="ch-body" style="display:none">
+        <div class="ch-head">
+          <img id="ch-img" alt="">
+          <div style="flex:1;min-width:0"><h2 id="ch-name"></h2><div class="ch-sub" id="ch-sub"></div></div>
+          <button class="btn sm" id="ch-branch">Branch</button>
+        </div>
+        <div class="player" id="player-channel"></div>
+        <div class="notes" id="ch-notes"></div>
+        <div id="ch-uploads"></div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-queue">
+      <div class="player" id="player-queue"></div>
+      <p class="explain" id="queue-explain"></p>
+      <div class="row-chips">
+        <button class="btn sm" id="q-play">▶ Play all</button>
+        <button class="btn sm owner-only" id="q-sync">Sync playlists now</button>
+        <button class="seg owner-only" id="q-backlog">Show liked backlog</button>
+      </div>
+      <div id="queue-list"><div class="empty">Loading…</div></div>
+      <div class="foot" id="queue-foot"></div>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast"></div>
+<script src="/studio.js?v=7"></script>
+</body>
+</html>
