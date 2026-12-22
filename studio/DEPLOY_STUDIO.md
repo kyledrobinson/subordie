@@ -32,6 +32,7 @@ Copy `G:\SuborDie\subordie-studio` to `E:\subordie-deploy\studio`
 
     SUBORDIE_STUDIO_PORT=5556
     SUBORDIE_STUDIO_SCHEDULER=1
+    SUBORDIE_LOCAL_IS_OWNER=0
     SUBORDIE_STUDIO_OWNER_KEY=<long random string - this is your owner password>
     SUBORDIE_STUDIO_OAUTH_REDIRECT=https://subordie.com/studio/oauth2callback
 
@@ -57,7 +58,7 @@ keeps the title vectors and your lane names.
 
 - http://127.0.0.1:5556/api/health and https://subordie.com/api/health : app ok, db ok.
 - https://subordie.com in a private window: says "Visitor", map works, Queue has no edit buttons.
-- https://subordie.com/owner?key=<your key> : says "Signed in as owner".
+- https://subordie.com/owner : type the owner key in the form; the site then says "Signed in as owner".
 - Fresh -> Refresh likes (once; the production database has never had it run).
 - Queue footer shows "N videos in YtWatch · checked <your local time>".
 

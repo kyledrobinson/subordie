@@ -24,7 +24,7 @@ and fills in missing `youtube_channel_id` values; it changes nothing else.
 | `studio.py` | Owner gate, taste lanes, Fresh feed, Explore modes, creator panel |
 | `taste.py` | The maths (clustering, variety re-ranking, scoring). No database, unit-testable |
 | `public/` | The site: `index.html`, `studio.js`, local `vis-network.min.js` |
-| `tests/smoke_test.py` | 85 checks against a throwaway Postgres + pgvector |
+| `tests/smoke_test.py` | 99 checks against a throwaway Postgres + pgvector |
 | `data/` | Cached title vectors (rebuilt automatically if deleted) |
 
 ## What is different from the live site
@@ -70,6 +70,15 @@ lanes and queue. They cannot change anything, force a re-scan, see like counts, 
 liked backlog.
 
 **Hosting.** See `DEPLOY_STUDIO.md` and `Dockerfile`.
+
+## Added 2026-12-21 (after an outside review)
+
+- Public routes are an exact list; `SUBORDIE_LOCAL_IS_OWNER=0` on the server makes the owner key the only way in.
+- `/owner` is a sign-in form (key is not in the URL); `/owner/logout` locks again. Hardened cookies and headers.
+- Fresh serves the cached feed at once and re-scans in the background.
+- Explore also matches a typed word against creator names, tags and notes.
+- Refresh likes adds liked creators the brain didn't have.
+- `robots.txt`; vertical intro video on phones and tablets.
 
 ## Settings (optional, in the core `.env`)
 

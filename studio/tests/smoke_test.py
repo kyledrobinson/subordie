@@ -123,7 +123,7 @@ results = []
 # ---- owner gate ----
 results.append(ok(c.get("/api/studio/me").get_json()["owner"] is True, "localhost request is owner"))
 results.append(ok(c.get("/api/studio/me", headers=VISITOR).get_json()["owner"] is False, "tunnelled request is a visitor"))
-for path in ("/api/studio/taste", "/api/recent-queue", "/api/vault", "/api/admin/reembed",
+for path in ("/api/studio/taste", "/api/recent-queue", "/api/vault",
              "/api/admin/export-channels.csv", "/api/briefing", "/api/my-playlists", "/api/recommendation-web?channel=poker"):
     results.append(ok(c.get(path, headers=VISITOR).status_code == 403, f"visitor blocked: GET {path}"))
 for path in ("/api/queue/clear", "/api/queue/add", "/api/studio/refresh-likes", "/api/admin/import-queue", "/api/resolve-web"):
@@ -321,6 +321,65 @@ r4 = studio.sync_ytwatch(fy)
 gq = {i["video_id"]: i for i in c.get("/api/studio/queue").get_json()["items"]}
 results.append(ok(gq["gw_1"]["playlist"] == "gottawanna" and gq["yw_old"]["playlist"] == "YtWatch" and r4["added"] == 1,
                   "each video is labelled with its playlist; one in two playlists appears once"))
+
+
+# ---- hardening added 2026-12-21 ----
+results.append(ok(c.get("/api/studio/me/x", headers=VISITOR).status_code in (403, 404) and
+                  c.get("/api/studio/channel-secret", headers=VISITOR).status_code == 403, "public list is exact paths, no prefix matching"))
+results.append(ok(c.get("/api/admin/reembed", headers=VISITOR).status_code == 405 and c.post("/api/admin/reembed", headers=VISITOR).status_code == 403, "visitor can't re-embed by GET or POST"))
+results.append(ok(c.get("/api/admin/reembed").status_code == 405, "re-embed can't be started by a GET, even by the owner"))
+h = c.get("/", headers=VISITOR).headers
+results.append(ok(h.get("X-Content-Type-Options") == "nosniff" and h.get("X-Frame-Options") == "SAMEORIGIN", "security headers set"))
+results.append(ok(c.get("/robots.txt", headers=VISITOR).status_code == 200, "robots.txt is served"))
+fc = studio.app.test_client()
+results.append(ok(b"Owner sign-in" in fc.get("/owner", headers=VISITOR).data, "/owner shows a sign-in form"))
+results.append(ok(fc.post("/owner", headers=VISITOR, data={"key": "nope"}).status_code == 403, "form: wrong key rejected"))
+fc.post("/owner", headers=VISITOR, data={"key": "letmein"})
+results.append(ok(fc.get("/api/studio/me", headers=VISITOR).get_json()["owner"] is True, "form: right key unlocks without the key in the URL"))
+fc.get("/owner/logout", headers=VISITOR)
+results.append(ok(fc.get("/api/studio/me", headers=VISITOR).get_json()["owner"] is False, "lock signs the owner out"))
+studio.LOCAL_IS_OWNER = False
+results.append(ok(c.get("/api/studio/me").get_json()["owner"] is False, "with LOCAL_IS_OWNER=0 even a local request is a visitor"))
+studio.LOCAL_IS_OWNER = True
+with studio.FRESH_LOCK:
+    studio.FRESH["at"] = 0                      # make the cached feed stale
+import time as _t
+t0 = _t.time(); sv = c.get("/api/studio/fresh", headers=VISITOR)
+results.append(ok(sv.status_code == 200 and len(sv.get_json()["items"]) > 0 and _t.time() - t0 < 2, "stale feed is served at once while a re-scan runs behind it"))
+for _ in range(60):
+    if not studio.FRESH["building"]: break
+    _t.sleep(0.25)
+results.append(ok(studio.FRESH["at"] > 0 and not studio.FRESH["building"], "background re-scan finished and refreshed the cache"))
+conn = core.get_conn(); cur = conn.cursor()
+cur.execute("""INSERT INTO creator_intelligence (channel_name, content_type, passions, vibe_tags, embedding, raw_notes)
+               VALUES ('Zzyzx Workshop', 'Other', %s, %s, %s, 'all about quokkas')""", (["quokka"], ["standard"], core.embed_one("unrelated filler text")))
+conn.commit(); cur.close(); core.put_conn(conn)
+lx = c.get("/api/studio/explore?q=quokka&count=5").get_json()
+results.append(ok("Zzyzx Workshop" in [n["id"] for n in lx["nodes"]], "a typed word finds creators tagged with it, not just similar-meaning ones"))
+
+
+# ---- refresh likes adds creators the brain has never heard of ----
+class LikesYT:
+    def channels(self):
+        class C:
+            def list(self, **k): return _Req({"items": [{"contentDetails": {"relatedPlaylists": {"likes": "LL1"}}}]})
+        return C()
+    def playlistItems(self):
+        class I:
+            def list(self, **k): return _Req({"items": [
+                _it("lk_1", "Never Seen Creator", "hand planes explained", 5, 0, "UCneverseen000000000001"),
+                _it("lk_2", "Never Seen Creator", "sharpening chisels", 6, 1, "UCneverseen000000000001"),
+                _it("lk_3", "Poker Channel 0", "river bluff", 7, 2)]})
+            def list_next(self, req, resp): return None
+        return I()
+_real = studio._core_get_youtube
+studio._core_get_youtube = lambda: LikesYT()
+rl = c.post("/api/studio/refresh-likes").get_json()
+rl2 = c.post("/api/studio/refresh-likes").get_json()
+studio._core_get_youtube = _real
+results.append(ok(rl.get("creators_added") == 1 and rl2.get("creators_added") == 0, f"refresh likes adds an unknown liked creator once ({rl})"))
+nc = c.get("/api/studio/channel?name=Never Seen Creator").get_json()
+results.append(ok(nc.get("channel_id") == "UCneverseen000000000001", "the new creator is stored with its YouTube id"))
 
 srv.cleanup()
 bad = results.count(False)

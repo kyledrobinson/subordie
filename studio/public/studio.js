@@ -370,7 +370,7 @@ function loadMapFresh() {
 function refreshLikes() {
   toast("Re-reading your Liked playlist from YouTube… this takes a minute.");
   post("/api/studio/refresh-likes")
-    .then(d => { toast(`${d.likes.toLocaleString()} likes read · ${d.channel_ids_filled} creators unlocked · ~${d.quota_spent} quota`); loadFresh(true); })
+    .then(d => { toast(`${d.likes.toLocaleString()} likes read · ${d.channel_ids_filled} creators unlocked · ${d.creators_added || 0} new creators added · ~${d.quota_spent} quota`); loadFresh(true); })
     .catch(e => toast(e.message));
 }
 function renderLanes(lanes) {
@@ -553,7 +553,8 @@ window.addEventListener("DOMContentLoaded", () => {
 
   api("/api/studio/me").then(m => {
     S.owner = m.owner;
-    $("who").innerHTML = m.owner ? "Signed in as <b>owner</b>" : "Visitor · explore freely, view only";
+    $("who").innerHTML = m.owner ? `Signed in as <b>owner</b> · <a href="/owner/logout" style="color:inherit">lock</a>`
+                                 : `Visitor · explore freely, view only · <a href="/owner" style="color:inherit">owner</a>`;
     document.querySelectorAll(".owner-only").forEach(el => { el.style.display = m.owner ? "" : "none"; });
     loadFresh(false);
     loadQueue();

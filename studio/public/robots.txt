@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /auth/
+Disallow: /oauth2callback
+Disallow: /owner
+Disallow: /studio/

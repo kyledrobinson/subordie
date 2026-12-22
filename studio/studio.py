@@ -83,52 +83,100 @@ TASTE_TTL = 10 * 60
 # ========================================================
 # OWNER GATE
 # ========================================================
+# On the public server set SUBORDIE_LOCAL_IS_OWNER=0: then ONLY a session unlocked with the
+# owner key is the owner, and nothing about where a request came from can grant it.
+LOCAL_IS_OWNER = os.getenv("SUBORDIE_LOCAL_IS_OWNER", "1") == "1"
+STUDIO_REDIRECT = os.getenv("SUBORDIE_STUDIO_OAUTH_REDIRECT", f"http://127.0.0.1:{PORT}/studio/oauth2callback")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    # https-only cookie whenever the site itself is https (i.e. on subordie.com)
+    SESSION_COOKIE_SECURE=os.getenv("SUBORDIE_STUDIO_SECURE_COOKIE", "1" if STUDIO_REDIRECT.startswith("https://") else "0") == "1",
+)
+
+
+@app.after_request
+def _studio_headers(resp):
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return resp
+
+
 def is_owner():
-    """Owner = a request that did not come through the tunnel/proxy (i.e. you, on the
-    box itself), or a browser session unlocked with the owner key."""
+    """Owner = a browser session unlocked with the owner key, or (unless switched off) a
+    request that did not come through the tunnel/proxy, i.e. you on the box itself."""
     if session.get("studio_owner"):
         return True
+    if not LOCAL_IS_OWNER:
+        return False
     h = request.headers
     forwarded = h.get("Cf-Connecting-Ip") or h.get("Cf-Ray") or h.get("X-Forwarded-For") or h.get("X-Real-Ip")
     return (not forwarded) and request.remote_addr in ("127.0.0.1", "::1")
 
 
-PUBLIC_GET = ("/api/health", "/api/studio/explore", "/api/studio/web-fresh",
-              "/api/studio/channel", "/api/studio/me",
-              "/api/studio/fresh", "/api/studio/queue")     # read-only views of the owner's feed + queue
+# Exact paths only (no prefix matching), so a new route can never become public by accident.
+PUBLIC_GET = frozenset({"/api/health", "/api/studio/explore", "/api/studio/web-fresh",
+                        "/api/studio/channel", "/api/studio/me",
+                        "/api/studio/fresh", "/api/studio/queue"})   # the last two: read-only views
 
 
 @app.before_request
 def _studio_guard():
     p = request.path
-    if p.startswith("/owner") or is_owner():
+    if p == "/api/admin/reembed" and request.method != "POST":
+        # A re-embed must never be startable by a link or an image tag, even for the owner.
+        return jsonify({"error": "Use POST."}), 405
+    if p in ("/owner", "/owner/logout") or is_owner():
         return None
     locked = p.startswith(("/api/", "/auth", "/oauth2callback", "/studio/")) or p == "/briefing.xml"
     if not locked:
         return None                       # static site files
-    if request.method == "GET" and p.startswith(PUBLIC_GET):
+    if request.method == "GET" and p in PUBLIC_GET:
         return None
     return jsonify({"error": "Owner only."}), 403
 
 
-@app.route("/owner")
+OWNER_FORM = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>SuborDie owner sign-in</title>
+<body style="background:#05060f;color:#d9e2ff;font:16px system-ui;display:grid;place-items:center;height:100vh;margin:0">
+<form method="post" action="/owner" style="display:grid;gap:12px;width:min(320px,86vw)">
+<b>Owner sign-in</b>
+<input name="key" type="password" placeholder="Owner key" autofocus autocomplete="current-password"
+ style="padding:10px;border-radius:8px;border:1px solid #2a3350;background:#0f1326;color:inherit">
+<button style="padding:10px;border-radius:8px;border:0;background:#46ffb0;font-weight:700">Unlock</button>
+<span style="color:#ff7a7a;font-size:.85rem">__MSG__</span><a href="/" style="color:#7fe9ff;font-size:.85rem">Back to the site</a>
+</form>"""
+
+
+@app.route("/owner", methods=["GET", "POST"])
 def owner_unlock():
-    """https://your-site/owner?key=...  unlocks owner features for this browser."""
-    key = request.args.get("key", "")
-    if OWNER_KEY and hmac.compare_digest(key, OWNER_KEY):
+    """/owner shows a sign-in form (the key is POSTed, so it never sits in the address bar
+    or browser history). /owner?key=... still works for old bookmarks."""
+    key = request.form.get("key", "") if request.method == "POST" else request.args.get("key", "")
+    if not key:
+        return OWNER_FORM.replace("__MSG__", "" if OWNER_KEY else "No owner key is set on the server.")
+    if OWNER_KEY and hmac.compare_digest(key.encode(), OWNER_KEY.encode()):
         session["studio_owner"] = True
         session.permanent = True
         return core.redirect("/")
+    time.sleep(1.0)                                    # slows down guessing
+    if request.method == "POST":
+        return OWNER_FORM.replace("__MSG__", "That key is not right."), 403
     return jsonify({"error": "Bad or missing key (set SUBORDIE_STUDIO_OWNER_KEY)."}), 403
+
+
+@app.route("/owner/logout")
+def owner_logout():
+    session.pop("studio_owner", None)
+    session.pop("credentials", None)
+    return core.redirect("/")
 
 
 # ---- Studio's own Google sign-in -------------------------------------------------
 # The live site's sign-in returns to the live site and saves the login THERE. If the
 # live site runs from another folder or machine, this folder's token.json never gets
 # refreshed. This flow returns to Studio and writes the core token.json directly.
-STUDIO_REDIRECT = os.getenv("SUBORDIE_STUDIO_OAUTH_REDIRECT", f"http://127.0.0.1:{PORT}/studio/oauth2callback")
-
-
 def _studio_flow(state=None):
     import google_auth_oauthlib.flow as gflow
     flow = gflow.Flow.from_client_secrets_file(core.CLIENT_SECRETS_FILE, scopes=core.SCOPES, state=state)
@@ -493,8 +541,8 @@ def studio_taste():
 # ========================================================
 # FRESH (new uploads, explained)
 # ========================================================
-FRESH = {"at": 0, "data": None}
-FRESH_LOCK = threading.Lock()
+FRESH = {"at": 0, "data": None, "building": False}
+FRESH_LOCK = threading.Lock()                 # guards the dict only; never held during a scan
 
 
 def _parse_age_hours(published, now):
@@ -666,15 +714,43 @@ def build_fresh():
     }
 
 
+def _fresh_rebuild():
+    try:
+        data = build_fresh()
+        with FRESH_LOCK:
+            FRESH.update(data=data, at=time.time())
+    except Exception as e:
+        print(f"[STUDIO] fresh rebuild failed: {e}")
+    finally:
+        with FRESH_LOCK:
+            FRESH["building"] = False
+
+
 @app.route("/api/studio/fresh")
 def studio_fresh():
+    """Serve what we have straight away and re-scan in the background when it is stale.
+    Only the very first request, or the owner pressing Re-scan, waits for a scan."""
     owner = is_owner()
     force = owner and request.args.get("refresh") == "1"      # visitors can't force a re-scan
     with FRESH_LOCK:
-        if force or FRESH["data"] is None or time.time() - FRESH["at"] > FRESH_TTL:
-            FRESH["data"] = build_fresh()
-            FRESH["at"] = time.time()
         data = FRESH["data"]
+        stale = data is None or time.time() - FRESH["at"] > FRESH_TTL
+        start = (force or stale) and not FRESH["building"]
+        if start:
+            FRESH["building"] = True
+    if data is None or force:
+        if start:
+            _fresh_rebuild()
+        else:                                                 # someone else is already scanning
+            for _ in range(180):
+                if not FRESH["building"]:
+                    break
+                time.sleep(0.5)
+        data = FRESH["data"]
+    elif start:
+        threading.Thread(target=_fresh_rebuild, name="fresh-rebuild", daemon=True).start()
+    if data is None:
+        return jsonify({"error": "The feed is still being built. Try again in a moment."}), 503
     return jsonify(data if owner else _visitor_fresh(data))
 
 
@@ -812,6 +888,29 @@ def studio_explore():
                        ORDER BY embedding <=> %s LIMIT 160;""", (vec, vec))
         rows = cur.fetchall()
 
+        # A typed topic should also find creators whose name, tags or notes literally say it
+        # (the live site does this; pure meaning-search can miss an exact word).
+        lex = {}
+        if q and lane_arg is None and not is_chan and mode in ("focused", "diverse", "fresh_faces"):
+            doc = """to_tsvector('english', concat_ws(' ', COALESCE(channel_name, ''), COALESCE(content_type, ''),
+                     COALESCE(array_to_string(passions, ' '), ''), COALESCE(array_to_string(vibe_tags, ' '), ''),
+                     COALESCE(raw_notes, '')))"""
+            cur.execute(f"""
+                SELECT channel_name, content_type, embedding, youtube_channel_id, thumbnail_url,
+                       subscriber_count, (embedding <=> %(v)s) AS d,
+                       CASE WHEN content_type ILIKE %(q)s OR EXISTS (
+                                SELECT 1 FROM unnest(COALESCE(passions, ARRAY[]::TEXT[]) || COALESCE(vibe_tags, ARRAY[]::TEXT[])) AS tag
+                                WHERE tag ILIKE %(q)s) THEN 2 ELSE 1 END AS tier
+                FROM creator_intelligence
+                WHERE embedding IS NOT NULL AND {doc} @@ plainto_tsquery('english', %(q)s)
+                ORDER BY tier DESC, ts_rank_cd({doc}, plainto_tsquery('english', %(q)s)) DESC, d ASC
+                LIMIT 60;""", {"v": vec, "q": q})
+            have = {r[0] for r in rows}
+            for r in cur.fetchall():
+                lex[r[0]] = int(r[7])
+                if r[0] not in have:
+                    rows.append(r[:7])
+
     skip = set(exclude)
     if is_chan:
         skip.add(center.lower())
@@ -843,6 +942,10 @@ def studio_explore():
         if known:
             score = cos + np.array([0.10 if r[0] in known else 0.0 for r in rows], dtype=np.float32)
         lam = 0.85
+    if lex and mode != "bridge":
+        bonus = np.array([0.15 if lex.get(r[0]) == 2 else 0.08 if lex.get(r[0]) else 0.0 for r in rows], dtype=np.float32)
+        score = score + bonus
+        why = [w or (f"mentions “{q}”" if b > 0 else None) for w, b in zip(why, bonus)]
     picks = T.mmr(V, score, count, lam=lam)
 
     nodes = [{"id": center if is_chan else f"Concept: {center}", "label": center, "group": "center",
@@ -989,8 +1092,39 @@ def studio_refresh_likes():
         if not rows:
             return jsonify({"error": yt_error(e)}), 502
 
-    filled = 0
+    filled = created = 0
     with db() as (conn, cur):
+        # Creators you've liked that aren't in the brain at all can't be watched for new
+        # uploads or shown on a map. Add them, described by the titles you liked.
+        names = list({r[1] for r in rows.values()})
+        cur.execute("SELECT channel_name FROM creator_intelligence WHERE channel_name = ANY(%s);", (names,))
+        have = {r[0] for r in cur.fetchall()}
+        cur.execute("SELECT youtube_channel_id FROM creator_intelligence WHERE youtube_channel_id = ANY(%s);",
+                    (list(set(chan_ids.values())),))
+        used = {r[0] for r in cur.fetchall()}
+        titles = {}
+        for r in rows.values():
+            if r[1] not in have:
+                titles.setdefault(r[1], []).append(r[3])
+        new = []
+        for chan, ts in titles.items():
+            cid = chan_ids.get(chan)
+            if cid in used:                     # same YouTube channel already filed under another name
+                continue
+            if cid:
+                used.add(cid)
+            new.append((chan, cid, " · ".join(t for t in ts[:5] if t)))
+        if new:
+            print(f"[STUDIO] adding {len(new)} liked creators to the brain…")
+            vecs = core.embed_many([f"{c}: {note}" if note else c for c, _, note in new])
+            for (chan, cid, note), v in zip(new, vecs):
+                cur.execute("""
+                    INSERT INTO creator_intelligence
+                        (channel_name, youtube_channel_id, content_type, passions, vibe_tags, embedding, raw_notes, source)
+                    VALUES (%s, %s, 'Liked', %s, %s, %s, %s, 'liked')
+                    ON CONFLICT (channel_name) DO NOTHING;
+                """, (chan, cid, ["general"], ["standard"], v, note or chan))
+                created += cur.rowcount
         execute_values(cur, """
             INSERT INTO studio_likes (video_id, channel_name, channel_id, title, liked_at)
             VALUES %s
@@ -1011,7 +1145,7 @@ def studio_refresh_likes():
     with FRESH_LOCK:
         FRESH["data"] = None
     return jsonify({"status": "success", "likes": len(rows), "channel_ids_filled": filled,
-                    "quota_spent": pages + 1})
+                    "creators_added": created, "quota_spent": pages + 1})
 
 
 # ========================================================
