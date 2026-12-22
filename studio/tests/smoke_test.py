@@ -58,6 +58,7 @@ os.environ.update({
     "SUBORDIE_BEHIND_PROXY": "1", "SUBORDIE_SECRET_KEY": "test", "SUBORDIE_STUDIO_OWNER_KEY": "letmein",
     "SUBORDIE_STUDIO_LANES": "4",
     "SUBORDIE_STUDIO_LIVE_CHECK": "0", "SUBORDIE_STUDIO_YTWATCH_SYNC": "0", "SUBORDIE_QUEUE_PLAYLIST_ID": "",
+    "SUBORDIE_STUDIO_QUEUE_PLAYLISTS": "YtWatch,gottawanna,Kaile",
 })
 os.environ["SUBORDIE_STUDIO_DATA_TEST"] = "1"
 
@@ -380,6 +381,49 @@ studio._core_get_youtube = _real
 results.append(ok(rl.get("creators_added") == 1 and rl2.get("creators_added") == 0, f"refresh likes adds an unknown liked creator once ({rl})"))
 nc = c.get("/api/studio/channel?name=Never Seen Creator").get_json()
 results.append(ok(nc.get("channel_id") == "UCneverseen000000000001", "the new creator is stored with its YouTube id"))
+
+ws = [c.get("/api/studio/explore?q=Poker Channel 0&mode=wildcard&count=12").get_json() for _ in range(4)]
+results.append(ok(all("Poker Channel 0" not in [n["id"] for n in w_["nodes"]] for w_ in ws), "wildcard never lists the creator you searched as one of its own results"))
+results.append(ok("It is not saying" in ws[0]["note"], "wildcard explains that the lane was picked at random"))
+
+conn = core.get_conn(); cur = conn.cursor()
+cur.execute("""INSERT INTO creator_intelligence (channel_name, content_type, passions, vibe_tags, embedding, raw_notes)
+               VALUES ('never-seen creator!', 'Other', %s, %s, %s, 'dup spelling')""", (["general"], ["standard"], core.embed_one("hand planes")))
+conn.commit(); cur.close(); core.put_conn(conn)
+dup = c.get("/api/studio/channel?name=never-seen creator!", headers=VISITOR).get_json()
+results.append(ok(dup.get("channel_id") == "UCneverseen000000000001" and dup.get("same_as") == "Never Seen Creator",
+                  "a second spelling of a known creator borrows its YouTube id and says whose it is"))
+
+
+# ---- the public list is NEW releases only ----
+def _rel(item, days_ago):
+    item["contentDetails"] = {"videoPublishedAt": (now - timedelta(days=days_ago)).isoformat()}
+    return item
+fy2 = FakeYT([_rel(_it("rel_new", "Wood Channel 1", "brand new jig", 2, 0), 3),
+              _rel(_it("rel_old", "Wood Channel 1", "saved today, released long ago", 1, 1), 200)])
+studio.sync_ytwatch(fy2)
+qv = [i["video_id"] for i in c.get("/api/studio/queue").get_json()["items"]]
+results.append(ok("rel_new" in qv and "rel_old" not in qv, "a playlist video released long ago is kept but not shown"))
+qa = [i["video_id"] for i in c.get("/api/studio/queue?all=1").get_json()["items"]]
+results.append(ok("rel_old" in qa, "owner can switch to everything"))
+qvv = [i["video_id"] for i in c.get("/api/studio/queue?all=1", headers=VISITOR).get_json()["items"]]
+results.append(ok("rel_old" not in qvv and "rel_new" in qvv, "visitors only ever get new releases"))
+class RecentLikesYT(LikesYT):
+    def playlistItems(self):
+        class I:
+            def list(self, **k): return _Req({"items": [
+                _rel(_it("like_new", "Ai Channel 1", "released this week and liked", 1, 0), 4),
+                _rel(_it("like_old", "Ai Channel 1", "old video liked today", 1, 1), 400),
+                _rel(_it("like_newc", "Fresh Liked Creator", "new creator new video", 1, 2, "UCfreshliked00000000001"), 2)]})
+            def list_next(self, req, resp): return None
+        return I()
+lr = studio.sync_recent_likes(RecentLikesYT())
+ql = {i["video_id"]: i for i in c.get("/api/studio/queue", headers=VISITOR).get_json()["items"]}
+results.append(ok(lr["likes_read"] == 3 and "like_new" in ql and ql["like_new"]["playlist"] == "Liked" and "like_newc" in ql,
+                  "a newly released video you liked joins the list, tagged Liked"))
+results.append(ok("like_old" not in ql, "an old video you liked today does not"))
+rels = [i["released"] for i in c.get("/api/studio/queue").get_json()["items"] if i["released"]]
+results.append(ok(rels == sorted(rels, reverse=True) and rels[0].endswith("Z"), "newest release first"))
 
 srv.cleanup()
 bad = results.count(False)

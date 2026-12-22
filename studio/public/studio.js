@@ -54,7 +54,7 @@ const S = {
   owner: false, mode: "focused", autoBranch: true,
   net: null, nodes: null, edges: null, expanded: new Set(), meta: {},
   fresh: null, seg: "you", sort: "new", laneFilter: null, mapFresh: null,
-  channel: null, queue: [], queueInfo: null, backlog: false, playingQueueId: null, player: null,
+  channel: null, queue: [], queueInfo: null, backlog: false, everything: false, playingQueueId: null, player: null,
 };
 
 const MODE_HINT = {
@@ -416,6 +416,7 @@ function openChannel(name, resolve) {
       } else if (!ups.length) {
         html = `<div class="empty">No uploads in their feed right now.</div>`;
       }
+      if (c.same_as) html = `<p class="explain">Same YouTube channel as <b>${esc(c.same_as)}</b>, filed here under a second spelling.</p>` + html;
       html += c.channel_id ? `<div class="foot"><a style="color:var(--cyan)" target="_blank" rel="noopener" href="https://www.youtube.com/channel/${esc(c.channel_id)}">Open on YouTube ↗</a></div>` : "";
       $("ch-uploads").innerHTML = html;
       if (c.resolved_now && S.meta[name]) S.meta[name].youtube_channel_id = c.channel_id;
@@ -425,7 +426,8 @@ function openChannel(name, resolve) {
 
 /* ---------------- queue ---------------- */
 function loadQueue() {
-  return api(`/api/studio/queue${S.owner && S.backlog ? "?backlog=1" : ""}`)
+  const qs = [S.owner && S.backlog ? "backlog=1" : "", S.owner && S.everything ? "all=1" : ""].filter(Boolean).join("&");
+  return api(`/api/studio/queue${qs ? "?" + qs : ""}`)
     .then(d => { S.queue = d.items || []; S.queueInfo = d; renderQueue(); })
     .catch(e => { $("queue-list").innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 }
@@ -435,14 +437,19 @@ function visibleQueue() {
 function renderQueue() {
   const q = visibleQueue(), d = S.queueInfo || {}, name = (d.playlists || ["YtWatch"]).join(", "), sync = d.sync || {};
   $("queue-explain").innerHTML = S.owner
-    ? `<b>Up next</b> starts with your YouTube playlists (<b>${esc(name)}</b>), most recently added first, then anything you queued here. Studio only reads them: nothing is ever removed from YouTube, and a video stays here until you mark it watched.`
-    : `<b>What the owner is lining up to watch.</b> You can play anything here; only the owner can change it.`;
+    ? (d.everything
+        ? `<b>Everything</b> in your playlists, newest release first. Visitors never see this view.`
+        : `<b>New releases you picked.</b> Videos from the last ${d.new_days} days that you saved to a playlist or liked, newest first. Older ones are kept, just not shown. Studio only reads YouTube; nothing there is ever changed.`)
+      + `<br><span style="opacity:.7">Playlists: ${esc(name)}</span>`
+    : `<b>New releases the owner picked.</b> Videos from the last ${d.new_days} days, saved or liked by the owner. Play anything; only the owner can change the list.`;
   $("queue-list").innerHTML = q.length
     ? q.slice(0, 120).map(i => videoRow({ video_id: i.video_id, title: i.title, channel: i.channel }, "queue", {
-        qid: i.id, ytwatch: i.ytwatch ? (i.playlist || "Playlist") : "",
-        whenText: i.added_at && i.source !== "liked" ? `added ${ago(Math.max(0, (Date.now() - Date.parse(i.added_at)) / 3.6e6))}` : "",
+        qid: i.id,
+        ytwatch: i.playlist || "",
+        whenText: i.released ? `released ${ago(Math.max(0, (Date.now() - Date.parse(i.released)) / 3.6e6))}`
+                : i.added_at && i.source !== "liked" ? `added ${ago(Math.max(0, (Date.now() - Date.parse(i.added_at)) / 3.6e6))}` : "",
       })).join("")
-    : `<div class="empty">Nothing queued yet. ${S.owner ? `Save a video to one of your playlists (<b>${esc(name)}</b>) on YouTube and it appears here within ${sync.every_minutes || 15} minutes, or press ＋ on any video.` : ""}</div>`;
+    : `<div class="empty">No new releases in the last ${d.new_days || 30} days yet. ${S.owner ? `Save or like a newly released video on YouTube and it appears here within ${sync.every_minutes || 15} minutes.` : ""}</div>`;
   $("queue-foot").textContent = sync.at
     ? `${sync.ok ? "" : "Sync problem: "}${sync.note} · checked ${when(sync.at)} · re-checked every ${sync.every_minutes} min`
     : (S.owner ? (sync.note || "") : "");
@@ -542,8 +549,9 @@ window.addEventListener("DOMContentLoaded", () => {
   $("mapfresh").onclick = () => { showTab("fresh"); document.querySelector('#fresh-seg [data-seg="map"]').click(); };
   $("export").onclick = exportMap;
   $("q-play").onclick = () => { const q = visibleQueue(); if (q.length) play(q[0].video_id, "queue", q[0].id); else toast("Queue is empty."); };
-  $("q-sync").onclick = () => { toast("Reading your playlist from YouTube…"); post("/api/studio/sync-ytwatch").then(d => { toast(`${d.in_playlist} videos across ${d.playlists} playlist${d.playlists === 1 ? "" : "s"} · ${d.added} new.`); loadQueue(); }).catch(e => { toast(e.message); loadQueue(); }); };
+  $("q-sync").onclick = () => { toast("Reading your playlist from YouTube…"); post("/api/studio/sync-ytwatch").then(d => { toast(`${d.in_playlist} videos across ${d.playlists} playlist${d.playlists === 1 ? "" : "s"} · ${d.added} new · newest ${d.likes_read || 0} likes read.`); loadQueue(); }).catch(e => { toast(e.message); loadQueue(); }); };
   $("q-backlog").onclick = () => { S.backlog = !S.backlog; $("q-backlog").classList.toggle("on", S.backlog); loadQueue(); };
+  $("q-all").onclick = () => { S.everything = !S.everything; $("q-all").classList.toggle("on", S.everything); loadQueue(); };
   $("fresh-sort").addEventListener("click", e => {
     const b = e.target.closest(".seg"); if (!b) return;
     S.sort = b.dataset.sort;

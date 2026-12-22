@@ -24,7 +24,7 @@ and fills in missing `youtube_channel_id` values; it changes nothing else.
 | `studio.py` | Owner gate, taste lanes, Fresh feed, Explore modes, creator panel |
 | `taste.py` | The maths (clustering, variety re-ranking, scoring). No database, unit-testable |
 | `public/` | The site: `index.html`, `studio.js`, local `vis-network.min.js` |
-| `tests/smoke_test.py` | 99 checks against a throwaway Postgres + pgvector |
+| `tests/smoke_test.py` | 108 checks against a throwaway Postgres + pgvector |
 | `data/` | Cached title vectors (rebuilt automatically if deleted) |
 
 ## What is different from the live site
@@ -80,6 +80,13 @@ liked backlog.
 - Refresh likes adds liked creators the brain didn't have.
 - `robots.txt`; vertical intro video on phones and tablets.
 
+## Added 2026-12-22
+
+The Queue is now **new releases you picked**: a video from one of your playlists, or one you
+liked, shows only if it was released in the last `SUBORDIE_STUDIO_NEW_DAYS` (default 30).
+Older videos stay stored. The owner has an "All playlist videos" switch; visitors do not.
+Each sync also reads your newest `SUBORDIE_STUDIO_RECENT_LIKES` likes (default 100).
+
 ## Settings (optional, in the core `.env`)
 
     SUBORDIE_STUDIO_PORT=5556
@@ -88,7 +95,7 @@ liked backlog.
     SUBORDIE_STUDIO_FRESH_HOURS=168       # how far back "fresh" looks
     SUBORDIE_STUDIO_FEED_LIMIT=220        # creator feeds scanned per refresh
     SUBORDIE_STUDIO_SCHEDULER=0           # 1 only if Studio runs INSTEAD of the live app
-    SUBORDIE_STUDIO_QUEUE_PLAYLISTS=YtWatch,gottawanna,Kaile   # playlist titles, comma-separated
+    SUBORDIE_STUDIO_QUEUE_PLAYLISTS=YtWatch,gottawanna,Kaile,Poker,elTool3d,elMaker,KarlandKathy,Recovere,Soloyolo,GPPOO,Pottery,Solder   # playlist titles, comma-separated
     SUBORDIE_STUDIO_YTWATCH_MINUTES=15    # 5-240
     SUBORDIE_STUDIO_YTWATCH_SYNC=1        # 0 turns the background playlist read off
     SUBORDIE_STUDIO_LIVE_CHECK=1          # 0 skips the live/premiere lookup (about 2 quota per scan)

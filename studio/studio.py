@@ -67,10 +67,16 @@ FEED_LIMIT = min(500, max(20, int(os.getenv("SUBORDIE_STUDIO_FEED_LIMIT", "220")
 FRESH_TTL = 5 * 60
 core.RSS_TTL = min(core.RSS_TTL, 10 * 60)     # creator feeds are re-read every 10 min (core default: 30)
 # The YouTube playlists (by title, on the connected account) that feed the site.
-QUEUE_NAMES = [n.strip() for n in os.getenv("SUBORDIE_STUDIO_QUEUE_PLAYLISTS", "YtWatch,gottawanna,Kaile").split(",") if n.strip()]
+QUEUE_NAMES = [n.strip() for n in os.getenv(
+    "SUBORDIE_STUDIO_QUEUE_PLAYLISTS",
+    "YtWatch,gottawanna,Kaile,Poker,elTool3d,elMaker,KarlandKathy,Recovere,Soloyolo,GPPOO,Pottery,Solder").split(",") if n.strip()]
 QUEUE_NAME = " + ".join(QUEUE_NAMES)
 YTWATCH_MINUTES = min(240, max(5, int(os.getenv("SUBORDIE_STUDIO_YTWATCH_MINUTES", "15"))))
 LIVE_CHECK = os.getenv("SUBORDIE_STUDIO_LIVE_CHECK", "1") == "1"
+# The public list is for NEW releases: a playlist or liked video shows only if it came out
+# within this many days. Everything is still stored; the owner can switch to "everything".
+NEW_DAYS = min(365, max(1, int(os.getenv("SUBORDIE_STUDIO_NEW_DAYS", "30"))))
+RECENT_LIKES = min(500, max(0, int(os.getenv("SUBORDIE_STUDIO_RECENT_LIKES", "100"))))   # newest likes read per sync
 
 
 def utc_iso(dt=None):
@@ -286,6 +292,8 @@ def init_studio_schema():
             );
         """)
         cur.execute("ALTER TABLE studio_ytwatch ADD COLUMN IF NOT EXISTS playlist_name TEXT;")
+        cur.execute("ALTER TABLE studio_ytwatch ADD COLUMN IF NOT EXISTS video_published_at TIMESTAMPTZ;")
+        cur.execute("ALTER TABLE studio_likes ADD COLUMN IF NOT EXISTS video_published_at TIMESTAMPTZ;")
         conn.commit()
 
 
@@ -796,26 +804,51 @@ def studio_channel():
         if not row:
             return jsonify({"error": "Channel not in the brain."}), 404
         cid = row[1]
-        resolved = False
+        resolved, same_as = False, None
+
+        def adopt(found):
+            """Save a discovered id. If another entry already owns it, this is the same YouTube
+            channel filed twice under two spellings: use the id for display and say so."""
+            nonlocal cid, same_as
+            cur.execute("""UPDATE creator_intelligence SET youtube_channel_id = %s
+                           WHERE channel_name = %s AND youtube_channel_id IS NULL
+                             AND NOT EXISTS (SELECT 1 FROM creator_intelligence WHERE youtube_channel_id = %s);""",
+                        (found, name, found))
+            if not cur.rowcount:
+                cur.execute("SELECT channel_name FROM creator_intelligence WHERE youtube_channel_id = %s AND channel_name <> %s;",
+                            (found, name))
+                twin = cur.fetchone()
+                same_as = twin[0] if twin else None
+            conn.commit()
+            cid = found
+
+        if not cid:
+            # Free lookups first: an entry with the same name ignoring punctuation and case
+            # ("Theo -13.gg" vs "Theo - t3.gg"), or an id seen in your likes / playlists.
+            cur.execute("""
+                SELECT youtube_channel_id FROM creator_intelligence
+                WHERE youtube_channel_id IS NOT NULL AND channel_name <> %(n)s
+                  AND regexp_replace(lower(channel_name), '[^a-z0-9]', '', 'g') = regexp_replace(lower(%(n)s), '[^a-z0-9]', '', 'g')
+                UNION ALL SELECT channel_id FROM studio_likes WHERE channel_name = %(n)s AND channel_id IS NOT NULL
+                UNION ALL SELECT channel_id FROM studio_ytwatch WHERE channel_name = %(n)s AND channel_id IS NOT NULL
+                LIMIT 1;""", {"n": name})
+            hit = cur.fetchone()
+            if hit:
+                adopt(hit[0])
         if not cid and owner and request.args.get("resolve") == "1":
             yt = _core_get_youtube()
             if yt:
                 try:        # one search.list = 100 quota units; the id is then kept forever
                     sr = yt.search().list(q=name, type="channel", part="id", maxResults=1).execute()
                     if sr.get("items"):
-                        cid = sr["items"][0]["id"]["channelId"]
-                        cur.execute("""UPDATE creator_intelligence SET youtube_channel_id = %s
-                                       WHERE channel_name = %s AND youtube_channel_id IS NULL
-                                         AND NOT EXISTS (SELECT 1 FROM creator_intelligence WHERE youtube_channel_id = %s);""",
-                                    (cid, name, cid))
-                        conn.commit()
+                        adopt(sr["items"][0]["id"]["channelId"])
                         resolved = True
                 except Exception as e:
                     print(f"[STUDIO] resolve {name}: {e}")
     uploads = core.fetch_channel_rss(cid) if cid else []
     out = {"name": row[0], "channel_id": cid, "thumb": row[2], "content_type": row[3],
            "notes": (row[4] or "")[:400], "subscribers": row[5], "uploads": uploads,
-           "resolved_now": resolved, "can_resolve": bool(owner and not cid)}
+           "resolved_now": resolved, "can_resolve": bool(owner and not cid), "same_as": same_as}
     if owner:
         a = get_taste()["channels"].get(name)
         out["liked_count"] = a["count"] if a else 0
@@ -850,7 +883,7 @@ def studio_explore():
     t = get_taste() if owner else None
     lane_t = t or (get_taste() if lane_arg is not None else None)   # lanes are viewable by anyone
     known = set(t["channels"]) if t else set()
-    note, parts = "", None
+    note, parts, wild_seed = "", None, None
 
     with db() as (conn, cur):
         if lane_arg is not None and lane_t and lane_t["lanes"]:
@@ -877,8 +910,11 @@ def studio_explore():
                         order = list(np.argsort(sims))            # least-related lanes first
                         pick = t["lanes"][int(random.choice(order[:max(2, len(order) // 2)]))]
                         vec = T.normalize(0.62 * vec + 0.38 * pick["_c"])
-                        note = f"{center}, bent toward your {pick['label']} lane"
-                        center, is_chan, row = f"{center} × {pick['label']}", False, None
+                        note = (f"Wildcard: a mash-up of {center} and your {pick['label']} lane, picked at random. "
+                                f"It is not saying {center} is about {pick['label']}. Press Explore again for a different lane.")
+                        if is_chan:
+                            wild_seed = center          # the creator you searched is the start, not a result
+                        center, is_chan = f"{center} × {pick['label']}", False
                     else:
                         mode, note = "diverse", "Wildcard needs your likes — showing a diverse spread instead"
 
@@ -914,6 +950,8 @@ def studio_explore():
     skip = set(exclude)
     if is_chan:
         skip.add(center.lower())
+    if wild_seed:
+        skip.add(wild_seed.lower())
     rows = [r for r in rows if r[0].lower() not in skip]
     if mode == "fresh_faces" and known:
         rows = [r for r in rows if r[0] not in known]
@@ -1072,7 +1110,7 @@ def studio_refresh_likes():
         return jsonify({"error": yt_error(e)}), 502
 
     rows, chan_ids, pages = {}, {}, 0
-    req = yt.playlistItems().list(playlistId=pid, part="snippet", maxResults=50)
+    req = yt.playlistItems().list(playlistId=pid, part="snippet,contentDetails", maxResults=50)
     try:
         while req:
             resp = req.execute()
@@ -1084,7 +1122,8 @@ def studio_refresh_likes():
                 if not vid or not chan:
                     continue                                # deleted / private video
                 cid = sn.get("videoOwnerChannelId")
-                rows[vid] = (vid, chan, cid, sn.get("title", ""), sn.get("publishedAt"))
+                rows[vid] = (vid, chan, cid, sn.get("title", ""), sn.get("publishedAt"),
+                             (it.get("contentDetails") or {}).get("videoPublishedAt"))
                 if cid:
                     chan_ids[chan] = cid
             req = yt.playlistItems().list_next(req, resp)
@@ -1126,12 +1165,13 @@ def studio_refresh_likes():
                 """, (chan, cid, ["general"], ["standard"], v, note or chan))
                 created += cur.rowcount
         execute_values(cur, """
-            INSERT INTO studio_likes (video_id, channel_name, channel_id, title, liked_at)
+            INSERT INTO studio_likes (video_id, channel_name, channel_id, title, liked_at, video_published_at)
             VALUES %s
             ON CONFLICT (video_id) DO UPDATE SET
                 liked_at = EXCLUDED.liked_at, channel_id = EXCLUDED.channel_id,
-                channel_name = EXCLUDED.channel_name, title = EXCLUDED.title, synced_at = NOW();
-        """, list(rows.values()), template="(%s, %s, %s, %s, %s::timestamptz)")
+                channel_name = EXCLUDED.channel_name, title = EXCLUDED.title, synced_at = NOW(),
+                video_published_at = COALESCE(EXCLUDED.video_published_at, studio_likes.video_published_at);
+        """, list(rows.values()), template="(%s, %s, %s, %s, %s::timestamptz, %s::timestamptz)")
         for chan, cid in chan_ids.items():
             cur.execute("""UPDATE creator_intelligence SET youtube_channel_id = %s
                            WHERE channel_name = %s AND youtube_channel_id IS NULL
@@ -1201,7 +1241,7 @@ def sync_ytwatch(yt):
         missing = [n for n in QUEUE_NAMES if n not in {name for _, name in pids}]
         rows, per = {}, {}
         for pid, pname in pids:
-            req = yt.playlistItems().list(playlistId=pid, part="snippet", maxResults=50)
+            req = yt.playlistItems().list(playlistId=pid, part="snippet,contentDetails", maxResults=50)
             while req:
                 resp = req.execute()
                 for it in resp.get("items", []):
@@ -1214,21 +1254,23 @@ def sync_ytwatch(yt):
                     if vid in rows:
                         continue                            # in two playlists: the first one listed wins
                     rows[vid] = (vid, chan, sn.get("videoOwnerChannelId"), sn.get("title", ""),
-                                 sn.get("publishedAt"), sn.get("position"), pname)   # publishedAt = when it was added
+                                 sn.get("publishedAt"), sn.get("position"), pname,   # publishedAt = when it was added
+                                 (it.get("contentDetails") or {}).get("videoPublishedAt"))   # when the video came out
                 req = yt.playlistItems().list_next(req, resp)
 
         added = 0
         with db() as (conn, cur):
             if rows:
                 execute_values(cur, """
-                    INSERT INTO studio_ytwatch (video_id, channel_name, channel_id, title, added_at, playlist_pos, playlist_name)
+                    INSERT INTO studio_ytwatch (video_id, channel_name, channel_id, title, added_at, playlist_pos, playlist_name, video_published_at)
                     VALUES %s
                     ON CONFLICT (video_id) DO UPDATE SET
                         added_at = EXCLUDED.added_at, playlist_pos = EXCLUDED.playlist_pos,
                         playlist_name = EXCLUDED.playlist_name,
+                        video_published_at = COALESCE(EXCLUDED.video_published_at, studio_ytwatch.video_published_at),
                         title = EXCLUDED.title, channel_name = EXCLUDED.channel_name,
                         channel_id = COALESCE(EXCLUDED.channel_id, studio_ytwatch.channel_id), last_seen = NOW();
-                """, list(rows.values()), template="(%s, %s, %s, %s, %s::timestamptz, %s, %s)")
+                """, list(rows.values()), template="(%s, %s, %s, %s, %s::timestamptz, %s, %s, %s::timestamptz)")
                 # The queue row points at a creator, so unknown creators are added first.
                 cur.execute("SELECT channel_name FROM creator_intelligence WHERE channel_name = ANY(%s);",
                             (list({r[1] for r in rows.values()}),))
@@ -1272,6 +1314,87 @@ def sync_ytwatch(yt):
                 "per_playlist": per, "missing": missing}
 
 
+_LIKES_PID = None
+
+
+def sync_recent_likes(yt):
+    """Read only your NEWEST likes (not the whole history) so a just-released video you
+    liked can join the new-releases list. About 3 quota units. Add-only, read-only."""
+    global _LIKES_PID
+    if not RECENT_LIKES:
+        return {"likes_read": 0, "likes_added": 0}
+    if not _LIKES_PID:
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()
+        _LIKES_PID = ch["items"][0]["contentDetails"]["relatedPlaylists"]["likes"]
+    rows = {}
+    req = yt.playlistItems().list(playlistId=_LIKES_PID, part="snippet,contentDetails", maxResults=50)
+    while req and len(rows) < RECENT_LIKES:
+        resp = req.execute()
+        for it in resp.get("items", []):
+            sn = it["snippet"]
+            vid = sn.get("resourceId", {}).get("videoId")
+            chan = sn.get("videoOwnerChannelTitle")
+            if not vid or not chan:
+                continue
+            rows[vid] = (vid, chan, sn.get("videoOwnerChannelId"), sn.get("title", ""), sn.get("publishedAt"),
+                         (it.get("contentDetails") or {}).get("videoPublishedAt"))
+        req = yt.playlistItems().list_next(req, resp)
+    added = 0
+    with db() as (conn, cur):
+        if rows:
+            execute_values(cur, """
+                INSERT INTO studio_likes (video_id, channel_name, channel_id, title, liked_at, video_published_at)
+                VALUES %s
+                ON CONFLICT (video_id) DO UPDATE SET
+                    liked_at = EXCLUDED.liked_at, title = EXCLUDED.title, channel_name = EXCLUDED.channel_name,
+                    channel_id = COALESCE(EXCLUDED.channel_id, studio_likes.channel_id),
+                    video_published_at = COALESCE(EXCLUDED.video_published_at, studio_likes.video_published_at),
+                    synced_at = NOW();
+            """, list(rows.values()), template="(%s, %s, %s, %s, %s::timestamptz, %s::timestamptz)")
+            cur.execute("SELECT channel_name FROM creator_intelligence WHERE channel_name = ANY(%s);",
+                        (list({r[1] for r in rows.values()}),))
+            have = {r[0] for r in cur.fetchall()}
+            cur.execute("SELECT youtube_channel_id FROM creator_intelligence WHERE youtube_channel_id = ANY(%s);",
+                        (list({r[2] for r in rows.values() if r[2]}),))
+            used = {r[0] for r in cur.fetchall()}
+            new = {}
+            for r in rows.values():
+                if r[1] not in have:
+                    new.setdefault(r[1], r)
+            if new:
+                vecs = core.embed_many([f"{r[1]}: {r[3]}" for r in new.values()])
+                for r, v in zip(new.values(), vecs):
+                    cid = r[2] if r[2] and r[2] not in used else None
+                    if cid:
+                        used.add(cid)
+                    cur.execute("""
+                        INSERT INTO creator_intelligence
+                            (channel_name, youtube_channel_id, content_type, passions, vibe_tags, embedding, raw_notes, source)
+                        VALUES (%s, %s, 'Liked', %s, %s, %s, %s, 'liked')
+                        ON CONFLICT (channel_name) DO NOTHING;
+                    """, (r[1], cid, ["general"], ["standard"], v, r[3] or r[1]))
+            for r in rows.values():
+                cur.execute("""
+                    INSERT INTO daily_watch_queue (queued_date, channel_name, video_id, video_title, source)
+                    SELECT CURRENT_DATE, %s, %s, %s, 'liked'
+                    WHERE NOT EXISTS (SELECT 1 FROM daily_watch_queue WHERE video_id = %s);
+                """, (r[1], r[0], r[3], r[0]))
+                added += cur.rowcount
+        conn.commit()
+    return {"likes_read": len(rows), "likes_added": added}
+
+
+def _sync_all(yt):
+    out = sync_ytwatch(yt)
+    try:
+        out.update(sync_recent_likes(yt))
+        YTWATCH["note"] += f" · newest {out['likes_read']} likes"
+    except Exception as e:
+        print(f"[STUDIO] recent likes: {e}")
+        YTWATCH["note"] += " · likes not read: " + yt_error(e)[:80]
+    return out
+
+
 def _ytwatch_fail(e):
     YTWATCH.update(at=utc_iso(), ok=False, note=str(e) if isinstance(e, StudioNote) else yt_error(e))
     print(f"[STUDIO] YtWatch sync: {e}")
@@ -1283,7 +1406,7 @@ def _ytwatch_loop():
         try:
             yt = core.load_persisted_youtube()
             if yt:
-                sync_ytwatch(yt)
+                _sync_all(yt)
             else:
                 YTWATCH.update(ok=False, note="No Google login saved yet. Click Connect YouTube.")
         except Exception as e:
@@ -1297,7 +1420,7 @@ def studio_sync_ytwatch():
     if not yt:
         return jsonify({"error": "No saved Google login. Click Connect YouTube at the top right of Studio first."}), 401
     try:
-        return jsonify(sync_ytwatch(yt))
+        return jsonify(_sync_all(yt))
     except Exception as e:
         _ytwatch_fail(e)
         return jsonify({"error": YTWATCH["note"]}), 502
@@ -1310,23 +1433,39 @@ def studio_queue():
     the queue is owner-only). The liked backlog is only ever shown to the owner."""
     owner = is_owner()
     backlog = bool(owner and request.args.get("backlog") == "1")
+    everything = bool(owner and request.args.get("all") == "1")     # visitors only ever get new releases
     with db() as (conn, cur):
         cur.execute("""
             SELECT q.id, q.channel_name, q.video_title, q.video_id, q.source, y.added_at, q.created_at,
-                   y.playlist_name
+                   y.playlist_name, COALESCE(y.video_published_at, l.video_published_at) AS released,
+                   (y.video_id IS NULL AND COALESCE(q.source, '') <> 'liked') AS by_hand
             FROM daily_watch_queue q
             LEFT JOIN studio_ytwatch y ON y.video_id = q.video_id
+            LEFT JOIN studio_likes l ON l.video_id = q.video_id
             WHERE q.watched_at IS NULL AND q.video_id IS NOT NULL AND q.video_id <> ''
-              AND (y.video_id IS NOT NULL OR %s OR COALESCE(q.source, '') <> 'liked')
-            ORDER BY (y.video_id IS NULL), y.added_at DESC NULLS LAST,
+              AND (
+                    %(backlog)s
+                 OR (y.video_id IS NULL AND COALESCE(q.source, '') <> 'liked')                -- queued by hand in Studio
+                 OR (y.video_id IS NOT NULL AND (%(all)s OR
+                        COALESCE(y.video_published_at, y.added_at) > NOW() - make_interval(days => %(days)s)))
+                 OR (y.video_id IS NULL AND q.source = 'liked'
+                        AND l.video_published_at > NOW() - make_interval(days => %(days)s))   -- a liked NEW release
+              )
+            ORDER BY (y.video_id IS NULL AND COALESCE(q.source, '') <> 'liked') ASC,   -- picked-from-YouTube first
+                     CASE WHEN (y.video_id IS NULL AND COALESCE(q.source, '') <> 'liked') THEN NULL
+                          ELSE COALESCE(y.video_published_at, l.video_published_at, y.added_at, q.created_at) END DESC NULLS LAST,
                      q.position ASC NULLS LAST, q.created_at ASC
             LIMIT 400;
-        """, (backlog,))
+        """, {"backlog": backlog, "all": everything, "days": NEW_DAYS})
         rows = cur.fetchall()
     items = [{"id": r[0], "channel": r[1], "title": r[2], "video_id": r[3], "source": r[4],
-              "ytwatch": r[5] is not None, "playlist": r[7] if r[5] is not None else None, "added_at": utc_iso(r[5] or r[6]) if (r[5] or r[6]) else None}
+              "ytwatch": r[5] is not None,
+              "playlist": r[7] if r[5] is not None else ("Liked" if r[4] == "liked" else None),
+              "released": utc_iso(r[8]) if r[8] else None,
+              "added_at": utc_iso(r[5] or r[6]) if (r[5] or r[6]) else None}
              for r in rows]
     return jsonify({"items": items, "readonly": not owner, "playlist_name": QUEUE_NAME, "playlists": QUEUE_NAMES,
+                    "new_days": NEW_DAYS, "everything": everything,
                     "sync": {"at": YTWATCH["at"], "ok": YTWATCH["ok"], "note": YTWATCH["note"],
                              "every_minutes": YTWATCH_MINUTES}})
 
